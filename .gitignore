@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+*.db
+.DS_Store
+
+# more specific , dev related
+dist/
+habitman/migrations/why.txt
+docs/
+data/
+tests/

@@ -1,0 +1,21 @@
+[project]
+name = "habitman"
+version = "1.0.0"
+description = "A local, terminal-based habit tracker"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "questionary",
+    "rich",
+    "matplotlib",
+    "mplhep",
+    "tzlocal",
+]
+license = "MIT"
+
+[project.scripts]
+habitman = "habitman.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
