@@ -11,7 +11,7 @@ import questionary # type: ignore[reportMissingImports]
 from rich.console import Console # type: ignore[reportMissingImports]
 from rich.rule import Rule # type: ignore[reportMissingImports]
 import datetime
-
+from importlib.metadata import version, PackageNotFoundError
 
 from habitman.models import Habit, Metric, HabitTree, Instance, InstanceValue
 from habitman.repository import (
@@ -49,7 +49,10 @@ from habitman.visualise import (
 )
 
 # GENERAL CONFIG VARIABLES
-VERSION = "1.0.0"
+try:
+    VERSION = version("habitman")
+except PackageNotFoundError:
+    VERSION = "dev"
 CONSOLE = Console()
 LOG_TABLE_STYLE = questionary.Style([("separator", "bold"), ("dim", "fg:ansibrightblack")])
 NOTE_WIDTH = 30
@@ -810,7 +813,7 @@ def main_menu(conn: sqlite3.Connection) -> None:
     screen("main")
     while True:
         select = questionary.select(
-            f"Welcome to habitman v{VERSION}\n"
+            f"Welcome to habitman ({VERSION})\n"
             f"[CTRL+C] to exit",
             choices = [
                 "habit",

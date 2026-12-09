@@ -18,7 +18,7 @@ from habitman.models import Habit, Metric, Instance
 from habitman.utils import _to_local
 
 # CONFIG THINGS
-REF_FIGSIZE = (7, 7) # the size the fonts look good in
+REF_FIGSIZE = (7, 5) # the size the fonts look good in
 FONT_KEYS = [
     "font.size", 
     "axes.labelsize", 
@@ -28,7 +28,7 @@ FONT_KEYS = [
     "legend.fontsize"
 ]
 hep.style.use("CMS")
-mpl.rcParams["font.size"] = 15
+mpl.rcParams["font.size"] = 14
 COLOUR_SCHEME = plt.rcParams["axes.prop_cycle"].by_key()["color"]
 LOCAL_TZ = get_localzone() # ZoneInfo('Europe/London')
 
@@ -107,7 +107,8 @@ def metric_quick_plot(
     x = mdates.date2num(times)
     bins = _bins(times[0], times[-1])
 
-    figsize = screen_figsize()
+    # figsize = screen_figsize()
+    figsize = REF_FIGSIZE
     with mpl.rc_context(scaled_fonts(figsize)):     # everything is created inside this block
         fig, axes = plt.subplots(
             2, 1, sharex=True, figsize=figsize, layout="constrained",
@@ -166,6 +167,7 @@ def metric_quick_plot(
         )
 
         print("Close the window, or press Enter/Esc/q in it...")
+        # print(mpl.get_backend())
         try:
             plt.show()                 # blocks until the window is closed, then returns
         except KeyboardInterrupt:
@@ -187,7 +189,8 @@ def habit_quick_plot(
     x = mdates.date2num(times)
     bins = _bins(times[0], times[-1])
 
-    figsize = screen_figsize()
+    # figsize = screen_figsize()
+    figsize = REF_FIGSIZE
     with mpl.rc_context(scaled_fonts(figsize)):
         fig, ax = plt.subplots(figsize=figsize, layout="constrained")
         fig.get_layout_engine().set(rect=(0.02, 0.02, 0.96, 0.96))
@@ -213,6 +216,7 @@ def habit_quick_plot(
         )
 
         print("Close the window, or press Enter/Esc/q in it...")
+        # print(mpl.get_backend())
         try:
             plt.show()
         except KeyboardInterrupt:
