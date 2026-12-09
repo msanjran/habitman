@@ -56,6 +56,9 @@ except PackageNotFoundError:
 CONSOLE = Console()
 LOG_TABLE_STYLE = questionary.Style([("separator", "bold"), ("dim", "fg:ansibrightblack")])
 NOTE_WIDTH = 30
+HINT_SELECT = "(Use arrows to move, Enter to choose, Ctrl+C to go back)"
+HINT_TEXT = "(Enter to confirm, Ctrl+C to go back)"
+HINT_CONFIRM = "(Ctrl+C to go back, Y/n to confirm)"
 
 # FUNCTIONS
 def screen(*header: str) -> None:
@@ -87,7 +90,9 @@ def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
             habit_path = questionary.text(
                 f"habit path (delimited by '->'): ",
                 validate=lambda text: habit_path_error(tree, text, allow_empty=False) or True,
-                validate_while_typing=False
+                validate_while_typing=False,
+                instruction=f"(Ctrl+C to go back)"
+                # instruction=HINT_TEXT
             ).ask()
             if habit_path is None:
                 break
@@ -102,8 +107,9 @@ def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
             #               f"{habit_path}")
             confirm_habit = questionary.confirm(
                 f"habit path (delimited by '->'): \n"
-                f"{habit_path}\n"
-                f"[CTRL+C to ]"
+                f"{habit_path}\n",
+                instruction=f"(Ctrl+C to go back, Y/n to confirm)"
+                # f"[CTRL+C to exit]"
             ).ask() # this is quite annoying... todo: improve
             if confirm_habit in (None, False):
                 break
@@ -120,7 +126,8 @@ def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
             ]
             choose_metric = questionary.select(
                 f"select metric to plot...",
-                choices=["go back", "n. habit logs"] + names 
+                choices=["go back", "n. habit logs"] + names,
+                instruction=HINT_SELECT
             ).ask()
             if isinstance(choose_metric, Metric):
                 plot = metric_quick_plot(
@@ -157,7 +164,8 @@ def visualise_menu(conn: sqlite3.Connection) -> None:
             choices=[
                 "go back",
                 "old man plotter"
-            ]
+            ],
+            instruction=HINT_SELECT
         ).ask()
         if select in [None, "go back"]:
             break
@@ -178,7 +186,8 @@ def help_menu(conn: sqlite3.Connection) -> None:
             # f"Haven't written this yet...",
             "This app is somewhat self-explanatory, can navigate it as you please,"
             f"\n but if you do find an issue, i'll get around to it..",
-            choices=["go back"]
+            choices=["go back"],
+            instruction=HINT_SELECT
         ).ask()
         if select in [None, "go back"]:
             break
@@ -204,10 +213,13 @@ def make_habit_menu(
         ancestors = tree.get_ancestry(parent_id) # get full path of the habit...
     else:
         ancestors_input = questionary.text(
-            f"[ENTER for root, CTRL+C to exit]: "
+            # f"[ENTER for root, CTRL+C to exit]: "
             f"Ancestry? (delimit by '->'; habit1->habit2->habit3; be exact): ",
             validate=lambda text: habit_path_error(tree, text, allow_empty=True) or True,
-            validate_while_typing=False
+            validate_while_typing=False,
+            instruction=f"(Enter for root, Ctrl+C to exit)"
+            # instruction=HINT_TEXT
+            
         ).ask()
         if ancestors_input is None:
             return None
@@ -219,7 +231,8 @@ def make_habit_menu(
     # get habit name
     name = questionary.text(
         f"habit name: ",
-        validate = lambda text: habit_name_error(tree, parent_id, text) or True
+        validate = lambda text: habit_name_error(tree, parent_id, text) or True,
+        instruction=f"(Ctrl+C to exit)"
     ).ask()
     if name is None:
         return None
@@ -229,26 +242,32 @@ def make_habit_menu(
     # todo: make these indentations standardised...
     while True:
         metric_name = questionary.text(
-            " - add metric [optional, CTRL+C/ENTER to skip]: ",
-            validate = lambda text: metric_name_precheck(metrics+[{"name":text}]) or True
+            " - add metric: ",
+            validate = lambda text: metric_name_precheck(metrics+[{"name":text}]) or True,
+            instruction=f"(optional, Ctrl+C/Enter to skip)"
         ).ask()
         if metric_name is None or metric_name.strip() == "":
             break
         metric_name = metric_name.strip() # put this cleaning elsewhere?
         metric_type = questionary.select(
-            " - - type: ", choices=["number","text","bool"]
+            " - - type: ", choices=["number","text","bool"],
+            instruction=HINT_SELECT
         ).ask() # todo: should sync with the DB options 
         if metric_type is None:
             break
         metric_unit = questionary.text(
-            " - - unit [optional, ENTER to skip]: ", 
+            " - - unit: ", 
+            instruction=f"(optional, Ctrl+C/Enter to skip)",
             validate=lambda text: metric_unit_error(text) or True
         ).ask() # todo: should make a big possible selection instead of willynilly...
         if metric_unit is None:
             break
         if metric_unit.strip() in [""]:
             metric_unit = None
-        confirm = questionary.confirm(" - - all good?").ask()
+        confirm = questionary.confirm(
+            " - - all good?"
+            # instruction=
+        ).ask()
         if confirm:
             metrics.append({"name":metric_name, "type":metric_type, "unit":metric_unit})
         else:
@@ -260,7 +279,8 @@ def make_habit_menu(
         choices=[
             "confirm habit",
             "go back"
-        ]
+        ],
+        instruction=HINT_SELECT
     ).ask()
     if confirm in (None, "go back"):
         return None
@@ -275,7 +295,8 @@ def make_habit_menu(
         choices=[
             "create (sub)-habit",
             "go back"
-        ]
+        ],
+        instruction=HINT_SELECT
     ).ask()
     if finish in (None, "go back"):
         return None
@@ -302,19 +323,22 @@ def make_metric_menu(
         "name: ",
         validate = lambda text: metric_name_precheck(
             [metric.name for metric in metrics] + [text]
-        ) or True
+        ) or True,
+        instruction="(Ctrl+C to go back)"
     ).ask()
     if metric_name is None or metric_name.strip() == "":
         return None
     metric_name = metric_name.strip()
     metric_type = questionary.select(
-        "type: ", choices=["number","text","bool"]
+        "type: ", choices=["number","text","bool"],
+        instruction=HINT_SELECT
     ).ask() # todo: should sync with db options
     if metric_type is None:
         return None
     metric_unit = questionary.text(
         "unit: ",
-        validate = lambda text: metric_unit_error(text) or True
+        validate = lambda text: metric_unit_error(text) or True,
+        instruction="(Enter to skip, Ctrl+C to go back)"
     ).ask()
     if metric_unit is None:
         return None
@@ -343,7 +367,8 @@ def metrics_menu(
             CONSOLE.print(f"No metrics for '{habit.name}'")
         select = questionary.select(
             "Select...",
-            choices=names+["add metric", "go back"]
+            choices=names+["add metric", "go back"],
+            instruction=HINT_SELECT
         ).ask()
         if select in (None, "go back"):
             break
@@ -365,7 +390,8 @@ def metrics_menu(
                     "modify",
                     "remove",
                     "go back"
-                ]
+                ],
+                instruction=HINT_SELECT
             ).ask()
             if metric_option in (None, "go back"):
                 continue
@@ -382,7 +408,8 @@ def metrics_menu(
                     f"\nNew name for '{metric_obj.name}': ",
                     validate = lambda text: metric_name_precheck(
                         [metric.name for metric in metrics if metric.metric_id != metric_obj.metric_id] + [text]
-                    ) or True
+                    ) or True,
+                    intruction="(Ctrl+C/Enter to go back)"
                 ).ask()
                 if new_name is not None and new_name.strip() != "":
                     new_name = new_name.strip()
@@ -421,7 +448,8 @@ def fill_in_metrics(metrics: list[Metric]) -> list:
             if metric.type in ("number", "text"):
                 value = questionary.text(
                     f"{metric.name}?",
-                    validate = lambda text: metric_input_error(metric, text) or True
+                    validate = lambda text: metric_input_error(metric, text) or True,
+                    instruction="(Ctrl+C to go back)"
                 ).ask()
                 if isinstance(value, str):
                     value = value.strip()
@@ -492,7 +520,8 @@ def log_menu(
         habit_path = questionary.text(
             f"habit path (delimited by '->'): ",
             validate=lambda text: habit_path_error(tree, text, allow_empty=False) or True,
-            validate_while_typing=False
+            validate_while_typing=False,
+            instruction="(Ctrl+C to go back)"
         ).ask()
         if habit_path is None:
             return None
@@ -517,13 +546,14 @@ def log_menu(
         filled_metrics = fill_in_metrics(metrics)
         note = questionary.text(
             "note:",
-            validate = lambda text: instance_note_error(text) or True
+            validate = lambda text: instance_note_error(text) or True,
+            instruction="(Ctrl+C to go back)"
         ).ask()
         if isinstance(note, str):
             note = note.strip()
             note = note if note != "" else None
         # occurred_at = datetime.now(timezone.utc).strftime(DB_TIME_FORMAT) # todo: implement..
-        confirm = questionary.confirm("finish? [y: log, n: retry]").ask()
+        confirm = questionary.confirm("finish?", instruction= "(y: log, n: retry)").ask()
         if confirm:
             log_habit(conn, habit, metrics, filled_metrics, note)
             break
@@ -547,7 +577,8 @@ def log_actions(conn: sqlite3.Connection, instance: Instance) -> None:
                 "go back",
                 "remove",
                 "modify"
-            ]
+            ],
+            instruction=HINT_SELECT
         ).ask()
         if select is None or select in ["go back"]:
             break
@@ -579,7 +610,8 @@ def list_logs_menu(conn: sqlite3.Connection) -> None:
         habit_path = questionary.text(
             f"habit path (delimited by '->'): ",
             validate=lambda text: habit_path_error(tree, text, allow_empty=False) or True,
-            validate_while_typing=False
+            validate_while_typing=False,
+            instruction="(Ctrl+C to go back)"
         ).ask()
         if habit_path is None:
             break
@@ -603,7 +635,8 @@ def list_logs_menu(conn: sqlite3.Connection) -> None:
             select = questionary.select(
                 f"{habit.name}: {len(logs)} logs",
                 choices=[questionary.Separator(), questionary.Choice("go back", value=None)] + logs_choices(logs, metrics, values),
-                style=LOG_TABLE_STYLE
+                style=LOG_TABLE_STYLE,
+                instruction=HINT_SELECT
             ).ask()
             if select is None:
                 break
@@ -626,7 +659,8 @@ def log_main_menu(conn: sqlite3.Connection) -> None:
                 "log habit",
                 "list logs",
                 "go back"
-            ]
+            ],
+            instruction=HINT_SELECT
         ).ask()
         if select in [None, "go back"]:
             break
@@ -669,7 +703,8 @@ def walk_through_menu(conn: sqlite3.Connection, habit_id: int | None) -> None:
             ]
         select = questionary.select(
             "Select...",
-            choices=choices
+            choices=choices,
+            instruction=HINT_SELECT
         ).ask()
         if select in (None, "go back"):
             break
@@ -678,7 +713,8 @@ def walk_through_menu(conn: sqlite3.Connection, habit_id: int | None) -> None:
         elif select in ("select habit",):
             walker = questionary.select(
                 "Select...",
-                choices=[h.name for h in available]
+                choices=[h.name for h in available],
+                instruction=HINT_SELECT
             ).ask()
             if walker is None:
                 continue
@@ -693,7 +729,8 @@ def walk_through_menu(conn: sqlite3.Connection, habit_id: int | None) -> None:
             new_name = questionary.text(
                 f"[ACHTUNG] Can only modify the name."
                 f"\nNew name for '{tree.by_id[habit_id].name}': ",
-                validate = lambda text: habit_name_error(tree, tree.by_id[habit_id].parent_id, text) or True
+                validate = lambda text: habit_name_error(tree, tree.by_id[habit_id].parent_id, text) or True,
+                instruction="(Ctrl+C to go back)"
             ).ask()
             if new_name is not None and new_name.strip() != "":
                 new_name = new_name.strip()
@@ -716,7 +753,8 @@ def walk_through_menu(conn: sqlite3.Connection, habit_id: int | None) -> None:
                         "remove all sub-habits",
                         "keep all sub-habits",
                         "go back"
-                    ]
+                    ],
+                    instruction=HINT_SELECT
                 ).ask()
                 if fate_of_children in ("remove all sub-habits",):
                     remove_habit(conn, tree.by_id[habit_id], remove_children=True, warning=False)
@@ -770,7 +808,8 @@ def display_all_menu(conn: sqlite3.Connection) -> None:
         choices = tree_choices(tree, None, 0)
         select = questionary.select(
             "Select a habit",
-            choices=["go back"] + choices
+            choices=["go back"] + choices,
+            instruction=HINT_SELECT
         ).ask()
         if select in (None, "go back"):
             break
@@ -791,7 +830,8 @@ def habit_menu(conn: sqlite3.Connection) -> None:
                 "walk through",
                 "quick make",
                 "go back"
-            ]
+            ],
+            instruction=HINT_SELECT
         ).ask()
         if select in [None, "go back"]:
             break
@@ -816,15 +856,16 @@ def main_menu(conn: sqlite3.Connection) -> None:
     screen("main")
     while True:
         select = questionary.select(
-            f"Welcome to habitman ({VERSION})\n"
-            f"[CTRL+C] to exit",
+            f"Welcome to habitman ({VERSION})\n",
+            # f"[CTRL+C] to exit",
             choices = [
                 "habit",
                 "log",
                 "visualise",
                 "help",
                 "exit"
-            ]
+            ],
+            instruction=HINT_SELECT
         ).ask()
         if select in [None,"exit"]:
             break
