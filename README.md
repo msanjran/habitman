@@ -61,7 +61,7 @@ From the main menu:
 
 - **habit**: Create habits and sub-habits, browse the tree, manage metrics
 - **log**: Record that you did a habit, and view past logs as a table
-- **visualise**: plot a metric over time, or how often you've done a habit
+- **visualise**: Plot a metric over time, or how often you've done a habit.
 
 Use the arrow keys and Enter to choose, and Ctrl+C to go back or quit.
 
@@ -80,6 +80,11 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 habitman
 ```
+
+## Known issues
+
+- **Issue:** The plotting window freezes when you close it using the [x] button
+    - **Current solution**: This is a matplotlib issue, and the plotting feature is quite WIP. Don't use that button, press `Esc/Enter/q` to exit it. The window doesn't close and hides in the back until you exit the program completely, but making another plot simply replaces the 'frozen' window. 
 
 ## License
  

@@ -3,6 +3,7 @@
 '''
 
 import matplotlib as mpl
+# mpl.use("TkAgg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator
@@ -166,12 +167,9 @@ def metric_quick_plot(
             lambda event: plt.close(fig) if event.key in ("enter", "escape") else None,
         )
 
-        print("Close the window, or press Enter/Esc/q in it...")
-        # print(mpl.get_backend())
-        try:
-            plt.show()                 # blocks until the window is closed, then returns
-        except KeyboardInterrupt:
-            plt.close(fig)
+        print(f"[NOTE]: To exit the plot, please don't use the 'x' button on the window,\notherwise the window hangs\nplease use the hit Enter/Esc/q")
+        plt.show()
+        plt.close('all')
     return None
 
 def habit_quick_plot(
@@ -215,10 +213,13 @@ def habit_quick_plot(
             lambda event: plt.close(fig) if event.key in ("enter", "escape") else None,
         )
 
-        print("Close the window, or press Enter/Esc/q in it...")
+        # print("To Close the window, or press Enter/Esc/q in it...")
+        print(f"[NOTE]: To exit the plot, please don't use the 'x' button on the window,\notherwise the window hangs\nplease use the hit Enter/Esc/q")
+        plt.show()
         # print(mpl.get_backend())
-        try:
-            plt.show()
-        except KeyboardInterrupt:
-            plt.close(fig)
+        # try:
+        #     plt.show()
+        # except KeyboardInterrupt:
+        #     plt.close(fig)
+        plt.close('all')
     return None

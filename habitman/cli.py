@@ -98,16 +98,19 @@ def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
         else:
             ancestors = tree.get_ancestry(habit_id)[::-1]
             habit_path = '->'.join([habit.name for habit in ancestors[::-1]])
+            # CONSOLE.print(f"habit path (delimited by '->'): \n"
+            #               f"{habit_path}")
             confirm_habit = questionary.confirm(
                 f"habit path (delimited by '->'): \n"
                 f"{habit_path}\n"
-            ).ask()
+                f"[CTRL+C to ]"
+            ).ask() # this is quite annoying... todo: improve
             if confirm_habit in (None, False):
                 break
             habit = tree.by_id[habit_id]
         metrics = list_metrics(conn, habit.habit_id)
         CONSOLE.print(f"{habit.name}: {len(list_instances(conn, habit.habit_id))} metrics")
-        questionary.press_any_key_to_continue().ask()
+        # questionary.press_any_key_to_continue().ask() # this is also quite annoying
 
         while True:
             names = [
