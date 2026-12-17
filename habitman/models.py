@@ -68,6 +68,17 @@ class HabitTree:
             safeguard += 1
         return ancestors[::-1]
 
+    def get_descendants(self, start_id: int | None) -> list[Habit]:
+        '''
+            All habits below start_id (not including it), in tree order.
+            start_id=None starts at the root (i.e., every habit)
+        '''
+        result = []
+        for child in self.children.get(start_id, []):
+            result.append(child)
+            result.extend(self.get_descendants(child.habit_id))   # then everything under that child
+        return result
+            
     # @classmethod
     # def from_db(cls, conn: sqlite3.Connection) -> Self:
     #     return cls(list_habits(conn))

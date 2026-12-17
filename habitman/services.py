@@ -91,8 +91,8 @@ def log_habit(
         if user_metric is None:
             continue
         # hardcoded or what?
-        if metric.type in ("number") and isinstance(user_metric, float):
-            log_metrics[metric.metric_id] = (user_metric,"value_num")
+        if metric.type in ("number") and isinstance(user_metric, (float,int)):
+            log_metrics[metric.metric_id] = (float(user_metric),"value_num")
         elif metric.type in ("bool") and isinstance(user_metric, bool):
             log_metrics[metric.metric_id] = (int(user_metric),"value_num")
         elif metric.type in ("text") and isinstance(user_metric, str):

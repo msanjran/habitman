@@ -1,6 +1,6 @@
 [project]
 name = "habitman"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.1"
 description = "A local, terminal-based habit tracker"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,6 +12,9 @@ dependencies = [
     "tzlocal",
 ]
 license = "MIT"
+
+[project.optional-dependencies]
+ai = ["ollama"]
 
 [project.scripts]
 habitman = "habitman.__main__:main"

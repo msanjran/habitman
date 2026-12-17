@@ -47,13 +47,22 @@ from habitman.visualise import (
     metric_quick_plot,
     habit_quick_plot
 )
+from habitman.agent import (
+    agent_menu,
+    agent_setup_info
+)
+from habitman.ui import (
+    CONSOLE,
+    screen,
+    screen_habit_header
+)
 
 # GENERAL CONFIG VARIABLES
 try:
     VERSION = version("habitman")
 except PackageNotFoundError:
     VERSION = "dev"
-CONSOLE = Console()
+# CONSOLE = Console()
 LOG_TABLE_STYLE = questionary.Style([("separator", "bold"), ("dim", "fg:ansibrightblack")])
 NOTE_WIDTH = 30
 HINT_SELECT = "(Use arrows to move, Enter to choose, Ctrl+C to go back)"
@@ -61,20 +70,20 @@ HINT_TEXT = "(Enter to confirm, Ctrl+C to go back)"
 HINT_CONFIRM = "(Ctrl+C to go back, Y/n to confirm)"
 
 # FUNCTIONS
-def screen(*header: str) -> None:
-    ''' 
-    Clear terminal and display where we are... 
-    joins strings via a '>'
-    '''
-    CONSOLE.clear()
-    CONSOLE.print(Rule(" > ".join(header)), style="magenta")
-    # todo: maybe make reminder for CTRL+C to exit explicit here...
-    # todo: add header here?
-    return None
+# def screen(*header: str) -> None:
+#     ''' 
+#     Clear terminal and display where we are... 
+#     joins strings via a '>'
+#     '''
+#     CONSOLE.clear()
+#     CONSOLE.print(Rule(" > ".join(header)), style="magenta")
+#     # todo: maybe make reminder for CTRL+C to exit explicit here...
+#     # todo: add header here?
+#     return None
 
-def screen_habit_header(habit_path: list[str]) -> None:
-    CONSOLE.print(Rule(" > ".join(habit_path)), style="cyan")
-    return None
+# def screen_habit_header(habit_path: list[str]) -> None:
+#     CONSOLE.print(Rule(" > ".join(habit_path)), style="cyan")
+#     return None
 
 def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
     '''
@@ -178,19 +187,24 @@ def visualise_menu(conn: sqlite3.Connection) -> None:
 def help_menu(conn: sqlite3.Connection) -> None:
     '''
         Help (information) menu...
-        todo: actually write this
+        todo: actually write this and make proper docs here..
     '''
-    screen("main","help")
     while True:
+        screen("main","help")
         select = questionary.select(
             # f"Haven't written this yet...",
-            "This app is somewhat self-explanatory, can navigate it as you please,"
-            f"\n but if you do find an issue, i'll get around to it..",
-            choices=["go back"],
+            "This app is somewhat self-explanatory, but here are some useful docs:",
+            choices=[
+                "go back",
+                "setup for assistant"
+            ],
             instruction=HINT_SELECT
         ).ask()
         if select in [None, "go back"]:
             break
+        elif select in ["setup for assistant"]:
+            CONSOLE.print(agent_setup_info())
+            questionary.press_any_key_to_continue().ask()
     return None
 
 def make_habit_menu(
@@ -862,6 +876,7 @@ def main_menu(conn: sqlite3.Connection) -> None:
                 "habit",
                 "log",
                 "visualise",
+                "assistant",
                 "help",
                 "exit"
             ],
@@ -875,6 +890,8 @@ def main_menu(conn: sqlite3.Connection) -> None:
             log_main_menu(conn) 
         elif select in ["visualise"]:
             visualise_menu(conn) # todo: implement this...
+        elif select in ["assistant"]:
+            agent_menu(conn)
         elif select in ["help"]:
             help_menu(conn) # todo: implement this...
         else:

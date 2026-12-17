@@ -62,6 +62,7 @@ From the main menu:
 - **habit**: Create habits and sub-habits, browse the tree, manage metrics
 - **log**: Record that you did a habit, and view past logs as a table
 - **visualise**: Plot a metric over time, or how often you've done a habit.
+- **assistant (optional, see below)**: Use an AI-agent to handle the habit tracking.
 
 Use the arrow keys and Enter to choose, and Ctrl+C to go back or quit.
 
@@ -80,6 +81,29 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 habitman
 ```
+
+## Using the AI agent
+
+An AI-agent can additionally be used here through `ollama`. 
+Everything runs on your computer; nothing is sent to the cloud.
+It is optional, whether or not you want to use it. 
+
+Its setup is in the following:
+1. Install `ollama` locally [here](https://ollama.com/download)
+2. Open the `ollama` app or start a new terminal and run `ollama serve` so it runs in the background.
+3. Download the model from a new terminal with `ollama pull "qwen3.5:4b"` (~ 4 GB).
+    - In principle, you could use any agent (see [here](https://ollama.com/search)), this is just the one I've tested it on...
+4. Update your habitman install:
+    - `uv`: `uv tool install "habitman[ai] @ git+https://github.com/msanjran/habitman"`
+    - `git`:
+        - `git pull` (if you haven't already)
+        - `pip install -e ".[ai]"` from your `venv`
+5. Try out the assistant!
+
+Functionality is restricted to only calling certain tools. 
+
+Actions that write/modify/delete items in the database require confirmation; read-only actions do not.
+
 
 ## Known issues
 
