@@ -1,6 +1,6 @@
 [project]
 name = "habitman"
-version = "1.0.0-beta.4"
+version = "1.0.1"
 description = "A local, terminal-based habit tracker"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -25,9 +25,9 @@ habitman = "habitman.__main__:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.flet]
-product = "habitman"
-org = "io.github.msanjran"
-bundle_id = "io.github.msanjran.habitman"
-company = "msanjran"
-copyright = "Copyright (c) 2026 msanjran"
+# [tool.flet]
+# product = "habitman"
+# org = "io.github.msanjran"
+# bundle_id = "io.github.msanjran.habitman"
+# company = "msanjran"
+# copyright = "Copyright (c) 2026 msanjran"

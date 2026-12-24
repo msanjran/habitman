@@ -13,3 +13,7 @@ docs/
 data/
 # tests/
 .flet/
+
+# desktop app build (shelved)
+.github/workflows/release.yml
+scripts/stage_desktop_app.py
