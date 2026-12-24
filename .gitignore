@@ -3,6 +3,8 @@ __pycache__/
 .venv/
 *.db
 .DS_Store
+# flet app build
+build/ 
 
 # more specific , dev related
 dist/

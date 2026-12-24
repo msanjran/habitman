@@ -38,8 +38,9 @@ Not in this draft yet: modifying a log (the CLI doesn't have it either), backdat
 from __future__ import annotations
 
 import asyncio
-import math
 import json
+import math
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -64,6 +65,7 @@ from habitman.analysis import (
     xy_pairs,
 )
 from habitman import limits as L
+from habitman import updates
 from habitman.db import connect, make_databases
 from habitman.models import Habit, Instance, Metric
 from habitman.repository import list_instance_values, list_instances, list_metrics
@@ -91,10 +93,17 @@ from habitman.utils import (
     resolve_habit_path,
 )
 
+# Where this copy came from decides what "update" means:
+#   installed with uv/pip → package metadata has the version → update with `uv tool upgrade habitman`
+#   the desktop app       → not "installed"; scripts/stage_desktop_app.py writes a VERSION file → download
+#   run from source       → "dev": never offer updates
 try:
     VERSION = version("habitman")
+    DESKTOP_APP = False
 except PackageNotFoundError:
-    VERSION = "dev"
+    _version_file = Path(__file__).with_name("VERSION")
+    DESKTOP_APP = _version_file.is_file()
+    VERSION = _version_file.read_text(encoding="utf-8").strip() if DESKTOP_APP else "dev"
 
 METRIC_TYPES = ("number", "text", "bool")
 NOTE_WIDTH = 30
@@ -108,7 +117,8 @@ PATH_HINT = "e.g. fitness->running"
 # A style = fonts + shape + a set of colour schemes. Users pick both under main > settings.
 # Fonts live in habitman/assets/fonts/ (see FONTS); a missing file just falls back to Flet's default.
 
-ASSETS_DIR = Path(__file__).parent / "assets"
+# The desktop app keeps assets next to main.py, and Flet tells us where in FLET_ASSETS_DIR.
+ASSETS_DIR = Path(os.environ.get("FLET_ASSETS_DIR") or Path(__file__).parent / "assets")
 SETTINGS_PATH = Path.home() / ".habitman" / "gui_settings.json"
 
 FONTS = {
@@ -401,6 +411,7 @@ class HabitmanApp:
         self.tree = load_habit_tree(self.conn)
         self.assistant: AssistantChat | None = None  # created on first visit, kept after
         self.dialog: ft.AlertDialog | None = None    # the one dialog on screen (see open_dialog)
+        self.newer_version: str | None = None       # set by check_for_update
         # Our own pop-up and toast layer. Not page.show_dialog(): in Flet, toasts and dialogs share
         # one list and pop_dialog() closes the newest one still marked open, which is often a toast
         # that has already faded, so 'go back' closed nothing. Showing/hiding our own boxes can't miss.
@@ -425,10 +436,21 @@ class HabitmanApp:
         settings = load_settings()
         self.style_name = settings.get("style", DEFAULT_STYLE)
         self.scheme_name = settings.get("scheme", DEFAULT_SCHEME)
+        self.check_updates = settings.get("check_updates", True)
         self.apply_style()
         page.on_route_change = self.route_change
         page.on_view_pop = self.view_pop
         self.route_change()
+        if self.check_updates and VERSION != "dev":
+            page.run_task(self.check_for_update)
+
+    async def check_for_update(self) -> None:
+        """Ask GitHub for the latest version number (nothing else is sent). Quietly gives up offline."""
+        latest = await asyncio.to_thread(updates.latest_release)
+        if updates.is_newer(latest, VERSION):
+            self.newer_version = latest
+            if self.page.route in ("", "/"):
+                self.refresh()
 
     # ------------------------------------------------------------------ style
 
@@ -472,7 +494,7 @@ class HabitmanApp:
     def set_style(self, style_name: str, scheme_name: str | None = None) -> None:
         self.style_name = style_name
         self.scheme_name = scheme_name or next(iter(STYLES[style_name].schemes))
-        save_settings({"style": self.style_name, "scheme": self.scheme_name})
+        save_settings({**load_settings(), "style": self.style_name, "scheme": self.scheme_name})
         self.apply_style()
         self.refresh()
 
@@ -738,6 +760,7 @@ class HabitmanApp:
             ["main"],
             [
                 self.heading(f"Welcome to habitman ({VERSION})", 24),
+                *self.update_note(),
                 self.menu_tile(ft.Icons.ACCOUNT_TREE_OUTLINED, "habit", lambda e: self.go("/habit"),
                                "display all, walk through, quick make"),
                 self.menu_tile(ft.Icons.EDIT_NOTE, "log", lambda e: self.go("/log"), "log habit, list logs"),
@@ -748,6 +771,31 @@ class HabitmanApp:
             ],
             title="habitman",
         )
+
+    def update_note(self) -> list[ft.Control]:
+        """A line under the welcome when check_for_update found a newer release."""
+        if not self.newer_version:
+            return []
+        s = self.scheme
+        if DESKTOP_APP:
+            how: ft.Control = ft.TextButton("download", url=updates.RELEASES_PAGE)
+            after = "then replace the app; your habits stay"
+        else:
+            how = ft.Text("uv tool upgrade habitman", selectable=True, font_family="JetBrains Mono", color=s.accent2)
+            after = "run that in a terminal"
+        return [
+            ft.Container(
+                content=ft.Row(
+                    [ft.Icon(ft.Icons.NEW_RELEASES_OUTLINED, color=s.accent),
+                     ft.Text(f"{self.newer_version} is out:", color=s.ink), how,
+                     ft.Text(after, color=s.muted)],
+                    wrap=True, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                padding=ft.Padding.all(10),
+                border=ft.Border.all(1, s.accent),
+                border_radius=ft.BorderRadius.all(self.style.radius),
+            )
+        ]
 
     # ================================================================== screens: habit
 
@@ -1137,10 +1185,22 @@ class HabitmanApp:
             )
             for name, scheme in self.style.schemes.items()
         ]
+        def toggle_updates(e: Any) -> None:
+            self.check_updates = bool(e.control.value)
+            save_settings({**load_settings(), "check_updates": self.check_updates})
+            if not self.check_updates:
+                self.newer_version = None
+
+        update_tile = ft.ListTile(
+            title=ft.Text("check for updates when habitman opens"),
+            subtitle=ft.Text("asks GitHub for the latest version number; sends nothing else"),
+            trailing=ft.Switch(value=self.check_updates, on_change=toggle_updates),
+        )
         return self.view(
             "/settings",
             ["main", "settings"],
-            [self.section("style"), *style_tiles, self.section(f"colours ({self.style_name})"), *scheme_tiles],
+            [self.section("style"), *style_tiles, self.section(f"colours ({self.style_name})"), *scheme_tiles,
+             self.section(f"updates (you have {VERSION})"), update_tile],
         )
 
     # ================================================================== dialogs

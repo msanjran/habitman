@@ -33,7 +33,12 @@ from habitman.db import connect, make_databases
 def main():
     # `habitman gui` / `habitman gui --dev`: the Flet app manages its own connection
     if len(sys.argv) > 1 and sys.argv[1] == "gui":
-        from habitman.gui import run
+        try:
+            from habitman.gui import run
+        except ImportError:
+            print("The GUI isn't installed. Reinstall with it:\n"
+                    '  uv tool install --force "habitman[ai,gui] @ git+https://github.com/msanjran/habitman"')
+            raise SystemExit(1)
         run(dev="--dev" in sys.argv[2:])
         return None
 

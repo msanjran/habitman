@@ -4,6 +4,8 @@ A local, terminal-based habit tracker app. Made for fun, and hopefully of some u
 
 Very flexible; up to the user what to record. 
 
+I've added a vibe-coded GUI to it that follows the same functionality as the CLI. The install for the GUI-version can be seen [below](#gui-update). 
+
 ## Breakdown
 
 - **habits**: These are stored with some ancestry (purely) for organisation, e.g., `fitness -> running -> long run`. There are no features at the moment that otherwise rely on the tree structure.
@@ -78,7 +80,7 @@ into the same place there.
 git clone https://github.com/msanjran/habitman
 cd habitman
 python -m venv .venv && source .venv/bin/activate
-pip install -e .
+pip install -e ".[ai,gui,dev]" # take extensions you want
 habitman
 ```
 
@@ -104,10 +106,28 @@ Functionality is restricted to only calling certain tools.
 
 Actions that write/modify/delete items in the database require confirmation; read-only actions do not.
 
+## GUI update
+
+I've added a GUI to it. This is very vibe coded How to access?
+
+If you've already git pulled, you should run 
+```
+pip install -e ".[gui]"
+```
+or 
+```
+uv tool install --force "habitman[gui] @ git+https://github.com/msanjran/habitman"
+```
+Note that if you want the other extensions (the ai agent, and dev version where you can run tests) then use the relevant square brackets for your use case: `[gui,ai,dev]`.
+
+To run the GUI version simply do
+```
+habitman gui
+```
 
 ## Known issues
 
-- **Issue:** The plotting window freezes when you close it using the [x] button
+- **Issue:** The plotting window in the CLI freezes when you close it using the [x] button
     - **Current solution**: This is a matplotlib issue, and the plotting feature is quite WIP. Don't use that button, press `Esc/Enter/q` to exit it. The window doesn't close and hides in the back until you exit the program completely, but making another plot simply replaces the 'frozen' window. 
 
 ## License
