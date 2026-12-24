@@ -9,12 +9,13 @@ dependencies = [
     "rich",
     "matplotlib",
     "mplhep",
-    "tzlocal",
+    "tzlocal"
 ]
 license = "MIT"
 
 [project.optional-dependencies]
 ai = ["ollama"]
+gui = ["flet", "flet-charts"]
 
 [project.scripts]
 habitman = "habitman.__main__:main"

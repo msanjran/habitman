@@ -10,3 +10,4 @@ habitman/migrations/why.txt
 docs/
 data/
 tests/
+.flet/
