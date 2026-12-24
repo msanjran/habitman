@@ -2,37 +2,34 @@
     miscellaneous functions that happen to just be user input checks
 '''
 
-import questionary
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from tzlocal import get_localzone
 
+from habitman import limits
 from habitman.models import HabitTree, Habit, Metric
 
 LOCAL_TZ = get_localzone() # ZoneInfo('Europe/London')
-HABIT_CHAR_LIMIT = 50
-UNIT_CHAR_LIMIT = 10
-LOG_TEXT_LIMIT = 20
-LOG_NOTE_LIMIT = 20
+# the limits themselves live in limits.py; these functions add the checks that need the tree/metric
 DB_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ" # put this elsewhere?
 
 def habit_name_error(
         tree: HabitTree,
         parent_id: int | None,
-        name: str
+        name: str,
+        exclude_id: int | None = None
         ) -> str | None:
     ''' 
-    Check whether habit name is valid 
-    -> does it exist?
+    Check whether habit name is valid (limits.py rules) and not taken by a sibling.
+    exclude_id: the habit being renamed, so 'running' -> 'Running' doesn't clash with itself.
     '''
-    name = name.strip()
-    if not name:
-        return "Habit name can't be empty."
-    if "->" in name:
-        return "Can't have '->' in the name"
-    if len(name) > HABIT_CHAR_LIMIT:
-        return f"Habit name too long, must be ≤ {HABIT_CHAR_LIMIT}"
-    if any(sibling.name.casefold() == name.casefold() for sibling in tree.children.get(parent_id, [])):
+    if error := limits.habit_name_error(name):
+        return error
+    name = limits.clean(name)
+    if any(
+        sibling.name.casefold() == name.casefold() and sibling.habit_id != exclude_id
+        for sibling in tree.children.get(parent_id, [])
+    ):
         return f"There's already a habit called '{name}' here."
     return None
 
@@ -48,30 +45,23 @@ def metric_name_precheck(
     if len(metrics) == 0:
         return None
     if isinstance(metrics[0], dict):
-        name_check = [ metric["name"].strip().casefold() for metric in metrics ]
+        names = [ metric["name"] for metric in metrics ]
     elif isinstance(metrics[0], str):
-        name_check = [ name.strip().casefold() for name in metrics ]
+        names = list(metrics)
     else:
         # todo: check if this is OK?
         return "Couldn't find a 'name' item in a metrics pre-check dictionary"
-    if len(name_check) != len(set(name_check)):
-        return "Duplicate names in given metrics list"
-    return None
+    for name in names:
+        if error := limits.metric_name_error(name):
+            return error
+    return limits.duplicate_names_error(names)
 
 def metric_unit_error(unit: str | None) -> str | None:
     '''
         Check a given metric unit's validity
 
     '''
-    if unit is None:
-        return None
-    if unit.strip() == "":
-        return None
-    if len(unit.strip()) > UNIT_CHAR_LIMIT:
-        # todo: better way of doing this check?
-        return f"Too long, keep it ≤ {UNIT_CHAR_LIMIT}"
-    
-    return None
+    return limits.unit_error(unit)
 
 def metric_input_error(metric: Metric, user_in: str) -> str | None:
     '''
@@ -79,25 +69,20 @@ def metric_input_error(metric: Metric, user_in: str) -> str | None:
         todo: generalise and let people put in a date?
         todo: some sort of limit on text length?
     '''
+    if not limits.clean(user_in):
+        return None  # left empty: allowed
     if metric.type == "number":
         try:
-            float(user_in)
-        except:
-            return "not a number"
+            limits.parse_number(user_in)   # also catches 'nan', 'inf' and huge values float() accepts
+        except ValueError as e:
+            return str(e)
     elif metric.type == "text":
-        if len(user_in.strip()) > LOG_TEXT_LIMIT:
-            return "character too long..."
+        return limits.text_value_error(user_in)
     return None
 
 def instance_note_error(note: str | None) -> str | None:
     ''' tests validity of instance note '''
-    if note is None:
-        return None
-    if note.strip() == "":
-        return None
-    if len(note.strip()) > LOG_NOTE_LIMIT:
-        return f"too long (> {LOG_NOTE_LIMIT})"
-    return None
+    return limits.note_error(note)
 
 def to_db_time(when: datetime) -> str:
     '''Any aware datetime → the UTC text stored in the database.'''
@@ -184,12 +169,3 @@ def _short(text: str | None, width: int) -> str:
     if not text:
         return "—"
     return text if len(text) <= width else text[: width - 1] + "…"
-
-
-
-
-
-    
-
-
-

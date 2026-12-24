@@ -48,6 +48,7 @@ from habitman.visualise import (
     habit_quick_plot,
     xy_quick_plot
 )
+from habitman import limits
 from habitman.analysis import (
     PAIRINGS,
     COMBINES,
@@ -524,7 +525,7 @@ def metrics_menu(
                     f"\nAre you sure you want to remove '{metric_obj.name}'?"
                 ).ask()
                 if confirm:
-                    remove_metric(conn, metric_obj.metric_id)
+                    remove_metric(conn, metric_obj)
                     metrics = list_metrics(conn, habit.habit_id) # update metrics
                 else:
                     CONSOLE.print(f"Not removing '{metric_obj.name}'...")
@@ -551,11 +552,9 @@ def fill_in_metrics(metrics: list[Metric]) -> list:
                     instruction="(Ctrl+C to go back)"
                 ).ask()
                 if isinstance(value, str):
-                    value = value.strip()
-                    if value in ("",): 
-                        value = None
-                    if metric.type == "number":
-                        value = float(value)
+                    value = limits.clean(value) or None
+                    if value is not None and metric.type == "number":
+                        value = limits.parse_number(value)
             elif metric.type in ("bool",):
                 value = questionary.confirm(
                     f"{metric.name}?"
@@ -828,7 +827,8 @@ def walk_through_menu(conn: sqlite3.Connection, habit_id: int | None) -> None:
             new_name = questionary.text(
                 f"[ACHTUNG] Can only modify the name."
                 f"\nNew name for '{tree.by_id[habit_id].name}': ",
-                validate = lambda text: habit_name_error(tree, tree.by_id[habit_id].parent_id, text) or True,
+                validate = lambda text: habit_name_error(
+                    tree, tree.by_id[habit_id].parent_id, text, exclude_id=habit_id) or True,
                 instruction="(Ctrl+C to go back)"
             ).ask()
             if new_name is not None and new_name.strip() != "":

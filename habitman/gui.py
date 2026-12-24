@@ -63,6 +63,7 @@ from habitman.analysis import (
     window_bounds,
     xy_pairs,
 )
+from habitman import limits as L
 from habitman.db import connect, make_databases
 from habitman.models import Habit, Instance, Metric
 from habitman.repository import list_instance_values, list_instances, list_metrics
@@ -399,6 +400,25 @@ class HabitmanApp:
         make_databases(self.conn)
         self.tree = load_habit_tree(self.conn)
         self.assistant: AssistantChat | None = None  # created on first visit, kept after
+        self.dialog: ft.AlertDialog | None = None    # the one dialog on screen (see open_dialog)
+        # Our own pop-up and toast layer. Not page.show_dialog(): in Flet, toasts and dialogs share
+        # one list and pop_dialog() closes the newest one still marked open, which is often a toast
+        # that has already faded, so 'go back' closed nothing. Showing/hiding our own boxes can't miss.
+        self.modal_card = ft.Container()
+        self.modal = ft.Container(
+            content=self.modal_card,
+            alignment=ft.Alignment.CENTER,
+            bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK),
+            left=0, top=0, right=0, bottom=0,
+            on_click=lambda e: None,   # swallow clicks so the screen underneath can't be used
+            visible=False,
+        )
+        self.toast_text = ft.Text("", text_align=ft.TextAlign.CENTER)
+        self.toast_box = ft.Container(content=self.toast_text, padding=ft.Padding.all(12),
+                                      left=16, right=16, bottom=16, visible=False)
+        self.toast_count = 0
+        page.overlay.extend([self.modal, self.toast_box])
+        page.on_keyboard_event = self.key_pressed
 
         page.title = "habitman"
         page.fonts = FONTS
@@ -520,11 +540,13 @@ class HabitmanApp:
             views.append(self.settings_view())
 
     async def view_pop(self, e: Any) -> None:
+        self.close_dialog()
         if e.view is not None:
             self.page.views.remove(e.view)
             await self.page.push_route(self.page.views[-1].route)
 
     def go(self, route: str) -> None:
+        self.close_dialog()   # e.g. a dialog's "plot" button moves to the chart screen
         if route == self.page.route:
             self.refresh()
         else:
@@ -536,12 +558,69 @@ class HabitmanApp:
     # ------------------------------------------------------------------ small helpers
 
     def toast(self, message: str) -> None:
-        """A short message at the bottom that disappears by itself.
-        (No buttons on purpose: a snack bar with a button stays until you click it.)"""
-        self.page.show_dialog(ft.SnackBar(ft.Text(message)))
+        """A short message at the bottom that disappears by itself after 3 seconds."""
+        self.toast_count += 1
+        mine = self.toast_count
+        self.toast_text.value = message
+        self.toast_text.color = self.scheme.bg
+        self.toast_text.font_family = self.style.body_font
+        self.toast_box.bgcolor = self.scheme.ink
+        self.toast_box.border_radius = ft.BorderRadius.all(self.style.radius)
+        self.toast_box.visible = True
+        self.page.update()
+
+        async def hide() -> None:
+            await asyncio.sleep(3)
+            if self.toast_count == mine:   # a newer toast resets the clock
+                self.toast_box.visible = False
+                self.page.update()
+
+        self.page.run_task(hide)
+
+    def open_dialog(self, dialog: ft.AlertDialog) -> None:
+        """Show a dialog's title, content and buttons in our own pop-up (see __init__ for why).
+        Opening one while another is showing replaces it: there is only ever one."""
+        self.dialog = dialog
+        s = self.scheme
+        title = dialog.title
+        if isinstance(title, ft.Text):
+            title.size = 20
+            title.font_family = self.style.head_font
+            title.color = s.ink
+        content = dialog.content
+        if content is not None:
+            content.expand = True        # may shrink to fit the screen, and scrolls if it's long
+            content.expand_loose = True
+        width = getattr(content, "width", None) or 420
+        if self.page.width:
+            width = min(width, self.page.width - 80)
+        self.modal_card.content = ft.Column(
+            [c for c in (title, content) if c is not None]
+            + [ft.Row(list(dialog.actions or []), alignment=ft.MainAxisAlignment.END, wrap=True)],
+            tight=True,
+            spacing=16,
+        )
+        self.modal_card.width = width + 48
+        self.modal_card.padding = ft.Padding.all(24)
+        self.modal_card.margin = ft.Margin.all(16)
+        self.modal_card.bgcolor = s.surface
+        self.modal_card.border = ft.Border.all(1, s.muted)
+        self.modal_card.border_radius = ft.BorderRadius.all(self.style.radius)
+        self.modal_card.on_click = lambda e: None   # clicks on the card's background do nothing
+        self.modal.visible = True
+        self.page.update()
 
     def close_dialog(self, e: Any = None) -> None:
-        self.page.pop_dialog()
+        if self.dialog is None and not self.modal.visible:
+            return
+        self.dialog = None
+        self.modal.visible = False
+        self.modal_card.content = None
+        self.page.update()
+
+    def key_pressed(self, e: ft.KeyboardEvent) -> None:
+        if e.key == "Escape":
+            self.close_dialog()
 
     def attempt(self, action: Callable[[], Any], error: ft.Text | None = None) -> tuple[bool, Any]:
         """Call a service. Its ValueError (a user mistake) is shown, not raised:
@@ -639,10 +718,10 @@ class HabitmanApp:
 
     def confirm(self, title: str, message: str, label: str, on_confirm: Callable[[], None]) -> None:
         def do(e: Any) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             on_confirm()
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text(title),
                 content=ft.Text(message),
@@ -932,7 +1011,7 @@ class HabitmanApp:
 
         window = TimeWindow(self.first_log_time([habit.habit_id]), redraw)
         redraw()
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 content=ft.Container(ft.Column([window.control, chart], tight=True), width=680),
                 actions=[ft.TextButton("Close", on_click=self.close_dialog)],
@@ -1073,15 +1152,14 @@ class HabitmanApp:
         def submit(e: Any = None) -> None:
             habit = self.resolve_path(field)
             if habit is not None:
-                self.page.pop_dialog()
-                on_habit(habit)
+                on_habit(habit)   # the next step replaces this one in the same dialog
 
         field.on_submit = submit
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text(title),
                 content=ft.Column([field], tight=True, width=420),
-                actions=[ft.TextButton("Cancel", on_click=self.close_dialog), ft.TextButton("Next", on_click=submit)],
+                actions=[ft.TextButton("go back", on_click=self.close_dialog), ft.TextButton("next", on_click=submit)],
             )
         )
 
@@ -1095,17 +1173,20 @@ class HabitmanApp:
             color=ft.Colors.ON_SURFACE_VARIANT,
             visible=not ask_path,
         )
-        name = ft.TextField(label="habit name", autofocus=not ask_path)
+        name = ft.TextField(label="habit name", autofocus=not ask_path, max_length=L.MAX_HABIT_NAME)
         metric_rows = ft.Column(tight=True)
         error = self.error_line()
 
         def add_metric_row(e: Any = None) -> None:
+            if len(metric_rows.controls) >= L.MAX_METRICS_PER_HABIT:
+                error.value, error.visible = L.metric_count_error(len(metric_rows.controls)), True
+                return
             row = ft.Row(
                 [
-                    ft.TextField(label="metric", expand=2),
+                    ft.TextField(label="metric", expand=2, max_length=L.MAX_METRIC_NAME),
                     ft.Dropdown(value="number", width=120,
                                 options=[ft.DropdownOption(key=t, text=t) for t in METRIC_TYPES]),
-                    ft.TextField(label="unit", expand=1),
+                    ft.TextField(label="unit", expand=1, max_length=L.MAX_UNIT),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.START,
             )
@@ -1122,7 +1203,7 @@ class HabitmanApp:
                     return
                 parent = found.habit_id if found else None
 
-            habit_name = (name.value or "").strip()
+            habit_name = L.clean(name.value)
             name.error = habit_name_error(self.tree, parent, habit_name)
             if name.error:
                 return
@@ -1146,12 +1227,12 @@ class HabitmanApp:
 
             ok, _ = self.attempt(lambda: create_habit(self.conn, habit_name, parent, metrics), error)
             if ok:
-                self.page.pop_dialog()
+                self.close_dialog()
                 self.refresh()
                 self.toast(f"Created '{habit_name}'")
 
         name.on_submit = create
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("quick make" if ask_path else "create habit"),
                 content=ft.Column(
@@ -1183,40 +1264,76 @@ class HabitmanApp:
                 inputs.append(ft.Checkbox(label=label, value=False))
             else:
                 keyboard = ft.KeyboardType.NUMBER if m.type == "number" else ft.KeyboardType.TEXT
-                inputs.append(ft.TextField(label=label, keyboard_type=keyboard))
-        note = ft.TextField(label="note:", multiline=True)
+                inputs.append(ft.TextField(label=label, keyboard_type=keyboard,
+                                           max_length=L.MAX_TEXT_VALUE if m.type == "text" else None))
+        note = ft.TextField(label="note:", multiline=True, max_length=L.MAX_NOTE)
         error = self.error_line()
 
-        def save(e: Any = None) -> None:
+        status = ft.Text("", color=self.scheme.accent2, visible=False)
+        added = {"count": 0}
+
+        def save(close: bool) -> None:
+            """finish (close=True): log and close.  add (close=False): log, empty the form, stay open."""
             error.visible = False
             values: list[Any] = []
             for m, field in zip(metrics, inputs):
                 if m.type == "bool":
                     values.append(bool(field.value))
                     continue
-                text = (field.value or "").strip()
-                field.error = metric_input_error(m, text) if text else None
+                text = L.clean(field.value)
+                if not text:
+                    field.error = None
+                    values.append(None)
+                    continue
+                if m.type == "number":
+                    try:
+                        values.append(L.parse_number(text))   # also accepts 5,2 and rejects nan/inf
+                        field.error = None
+                    except ValueError as err:
+                        field.error = str(err)
+                        return
+                    continue
+                field.error = L.text_value_error(text) or metric_input_error(m, text)
                 if field.error:
                     return
-                values.append(None if not text else float(text) if m.type == "number" else text)
+                values.append(text)
 
-            note_text = (note.value or "").strip()
-            note.error = instance_note_error(note_text) if note_text else None
+            note_text = L.clean(note.value)
+            note.error = (L.note_error(note_text) or instance_note_error(note_text)) if note_text else None
             if note.error:
                 return
 
             ok, _ = self.attempt(lambda: log_habit(self.conn, habit, metrics, values, note_text or None), error)
-            if ok:
-                self.page.pop_dialog()
-                self.toast(f"Logged '{habit.name}'")
+            if not ok:
+                return
+            added["count"] += 1
+            if close:
+                finish_up()
+                return
+            for field in inputs:                      # ready for the next one
+                field.value = False if isinstance(field, ft.Checkbox) else ""
+            note.value = ""
+            status.value = f"logged ✓  ({added['count']} so far)"
+            status.visible = True
+            self.page.update()
+
+        def finish_up() -> None:
+            self.close_dialog()
+            if added["count"]:
+                times = "" if added["count"] == 1 else f" ×{added['count']}"
+                self.toast(f"Logged '{habit.name}'{times}")
                 self.refresh()
 
         intro = ft.Text(self.path_of(habit.habit_id), color=ft.Colors.ON_SURFACE_VARIANT)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("log habit"),
-                content=ft.Column([intro, *inputs, note, error], tight=True, scroll=ft.ScrollMode.AUTO, width=420),
-                actions=[ft.TextButton("go back", on_click=self.close_dialog), ft.TextButton("finish", on_click=save)],
+                content=ft.Column([intro, *inputs, note, error, status], tight=True, scroll=ft.ScrollMode.AUTO, width=420),
+                actions=[
+                    ft.TextButton("go back", on_click=lambda e: finish_up()),   # closes; keeps anything already added
+                    ft.TextButton("add", on_click=lambda e: save(close=False)),
+                    ft.TextButton("finish", on_click=lambda e: save(close=True)),
+                ],
             )
         )
 
@@ -1225,8 +1342,6 @@ class HabitmanApp:
         when = _to_local(instance.occurred_at).strftime(TIME_FORMAT)
 
         def remove(e: Any) -> None:
-            self.page.pop_dialog()
-
             def do() -> None:
                 ok, _ = self.attempt(lambda: remove_instance(self.conn, instance.instance_id))
                 if ok:
@@ -1236,10 +1351,10 @@ class HabitmanApp:
             self.confirm("are you sure...?", f"Remove the log from {when}?", "remove", do)
 
         def modify(e: Any) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self.toast("not implemented yet...")
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("actions..."),
                 content=ft.Text(when),
@@ -1253,25 +1368,26 @@ class HabitmanApp:
 
     def open_rename_habit_dialog(self, habit: Habit) -> None:
         """cli: walk_through_menu > modify habit (name only)."""
-        field = ft.TextField(label=f"New name for '{habit.name}'", value=habit.name, autofocus=True)
+        field = ft.TextField(label=f"New name for '{habit.name}'", value=habit.name, autofocus=True,
+                             max_length=L.MAX_HABIT_NAME)
         error = self.error_line()
 
         def save(e: Any = None) -> None:
             new_name = (field.value or "").strip()
             if not new_name or new_name == habit.name:
-                self.page.pop_dialog()
+                self.close_dialog()
                 return
-            field.error = habit_name_error(self.tree, habit.parent_id, new_name)
+            field.error = habit_name_error(self.tree, habit.parent_id, new_name, exclude_id=habit.habit_id)
             if field.error:
                 return
             ok, _ = self.attempt(lambda: modify_habit_name(self.conn, habit, new_name), error)
             if ok:
-                self.page.pop_dialog()
+                self.close_dialog()
                 self.toast("Renamed")
                 self.refresh()
 
         field.on_submit = save
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("modify habit"),
                 content=ft.Column([ft.Text("Can only modify the name."), field, error], tight=True, width=420),
@@ -1284,7 +1400,7 @@ class HabitmanApp:
         has_children = bool(self.tree.children.get(habit.habit_id))
 
         def remove(children_too: bool) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             ok, _ = self.attempt(lambda: remove_habit(self.conn, habit, remove_children=children_too, warning=False))
             if ok:
                 self.toast(f"Removed '{habit.name}'")
@@ -1301,7 +1417,7 @@ class HabitmanApp:
         else:
             actions.append(ft.TextButton("remove", on_click=lambda e: remove(True)))
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(title=ft.Text(f"Remove '{habit.name}'?"), content=ft.Text(message), actions=actions)
         )
 
@@ -1310,12 +1426,11 @@ class HabitmanApp:
 
         def then(action: Callable[[], None]) -> Callable[[Any], None]:
             def handler(e: Any) -> None:
-                self.page.pop_dialog()
-                action()
+                action()   # opens the next step (plot / rename / confirm) in this same dialog
 
             return handler
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text(f"{metric.name} -> what now?"),
                 actions=[
@@ -1329,15 +1444,16 @@ class HabitmanApp:
 
     def open_add_metric_dialog(self, habit: Habit, metrics: list[Metric]) -> None:
         """cli: make_metric_menu."""
-        name = ft.TextField(label="name", autofocus=True)
+        name = ft.TextField(label="name", autofocus=True, max_length=L.MAX_METRIC_NAME)
         kind = ft.Dropdown(label="type", value="number",
                            options=[ft.DropdownOption(key=t, text=t) for t in METRIC_TYPES])
-        unit = ft.TextField(label="unit (optional)")
+        unit = ft.TextField(label="unit (optional)", max_length=L.MAX_UNIT)
         error = self.error_line()
 
         def save(e: Any = None) -> None:
             m_name = (name.value or "").strip()
-            name.error = metric_name_precheck([m.name for m in metrics] + [m_name]) if m_name else "Required"
+            name.error = (L.metric_name_error(m_name) or L.metric_count_error(len(metrics))
+                          or metric_name_precheck([m.name for m in metrics] + [m_name]))
             if name.error:
                 return
             m_unit = (unit.value or "").strip()
@@ -1346,11 +1462,11 @@ class HabitmanApp:
                 return
             ok, _ = self.attempt(lambda: add_single_metric(self.conn, habit, m_name, kind.value, m_unit, metrics), error)
             if ok:
-                self.page.pop_dialog()
+                self.close_dialog()
                 self.toast(f"Added metric '{m_name}'")
                 self.refresh()
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text(f"add metric to '{habit.name}'"),
                 content=ft.Column([name, kind, unit, error], tight=True, width=420),
@@ -1360,26 +1476,27 @@ class HabitmanApp:
 
     def open_rename_metric_dialog(self, metric: Metric, metrics: list[Metric]) -> None:
         """cli: metrics_menu > modify (name only)."""
-        field = ft.TextField(label=f"New name for '{metric.name}'", value=metric.name, autofocus=True)
+        field = ft.TextField(label=f"New name for '{metric.name}'", value=metric.name, autofocus=True,
+                             max_length=L.MAX_METRIC_NAME)
         error = self.error_line()
 
         def save(e: Any = None) -> None:
             new_name = (field.value or "").strip()
             if not new_name or new_name == metric.name:
-                self.page.pop_dialog()
+                self.close_dialog()
                 return
             others = [m.name for m in metrics if m.metric_id != metric.metric_id]
-            field.error = metric_name_precheck(others + [new_name])
+            field.error = L.metric_name_error(new_name) or metric_name_precheck(others + [new_name])
             if field.error:
                 return
             ok, _ = self.attempt(lambda: modify_metric_name(self.conn, metric, new_name), error)
             if ok:
-                self.page.pop_dialog()
+                self.close_dialog()
                 self.toast("Renamed")
                 self.refresh()
 
         field.on_submit = save
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("modify metric"),
                 content=ft.Column([ft.Text("Can only modify the name."), field, error], tight=True, width=420),
@@ -1389,7 +1506,7 @@ class HabitmanApp:
 
     def confirm_remove_metric(self, metric: Metric) -> None:
         def do() -> None:
-            ok, _ = self.attempt(lambda: remove_metric(self.conn, metric.metric_id))
+            ok, _ = self.attempt(lambda: remove_metric(self.conn, metric))
             if ok:
                 self.toast(f"Removed metric '{metric.name}'")
                 self.refresh()
@@ -1430,7 +1547,8 @@ class AssistantChat:
     def __init__(self, app: HabitmanApp) -> None:
         self.app = app
         self.history = ft.ListView(expand=True, spacing=8, auto_scroll=True)
-        self.input = ft.TextField(hint_text="e.g. I ran 5 km today, log it", expand=True, on_submit=self.send)
+        self.input = ft.TextField(hint_text="e.g. I ran 5 km today, log it", expand=True, on_submit=self.send,
+                                  max_length=L.MAX_NOTE)
         self.status = ft.Row(
             [ft.Image(src=AGENT_ICON, width=36, height=36),
              ft.Text("habitman is thinking…", italic=True, size=12, color=ft.Colors.ON_SURFACE_VARIANT)],
@@ -1627,12 +1745,12 @@ class AssistantChat:
             if choice == "change" and not feedback.visible:
                 feedback.visible = True  # first click shows the box, second click sends it
                 return
-            page.pop_dialog()
+            self.app.close_dialog()
             if not answer.done():
                 answer.set_result((choice, (feedback.value or "").strip()))
 
         details = "\n".join(f"{k}: {v}" for k, v in args.items()) or "(no arguments)"
-        page.show_dialog(
+        self.app.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text(f"run '{name}'?"),

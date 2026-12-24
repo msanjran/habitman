@@ -15,7 +15,8 @@ license = "MIT"
 
 [project.optional-dependencies]
 ai = ["ollama"]
-gui = ["flet", "flet-charts"]
+gui = ["flet[all]", "flet-charts"]
+dev = ["pytest"]
 
 [project.scripts]
 habitman = "habitman.__main__:main"
