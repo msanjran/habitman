@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import fields
 from datetime import datetime, timezone
 
+from habitman import limits
 from habitman.models import Habit, Metric, HabitTree
 from habitman.repository import (
     add_habit, 
@@ -29,12 +30,34 @@ from habitman.repository import (
 from habitman.utils import (
     habit_name_error, 
     metric_name_precheck,
-    metric_unit_error,
-    to_db_time
+    to_db_time,
+    _to_local,
+    LOCAL_TZ
 )
 
 def load_habit_tree(conn: sqlite3.Connection) -> HabitTree:
     return HabitTree(list_habits(conn))
+
+def _depth(tree: HabitTree, habit_id: int | None) -> int:
+    ''' Level of a habit (top level = 1); 0 for "no habit" (the root). '''
+    return len(tree.get_ancestry(habit_id))
+
+def _height(tree: HabitTree, habit_id: int) -> int:
+    ''' Levels in a habit's subtree, counting itself (a habit with no children = 1). '''
+    return 1 + max((_height(tree, child.habit_id) for child in tree.children.get(habit_id, [])), default=0)
+
+def _check_metric_dict(metric: dict) -> dict:
+    ''' One metric from a 'create habit' form or the assistant: checked and cleaned. '''
+    name = limits.clean(metric.get("name"))
+    unit = limits.clean(metric.get("unit")) or None
+    limits.check(limits.metric_name_error(name))
+    limits.check(limits.metric_type_error(metric.get("type")))
+    limits.check(limits.unit_error(unit))
+    return {"name": name, "type": metric["type"], "unit": unit}
+
+def _logs_today(conn: sqlite3.Connection, habit_id: int) -> int:
+    today = datetime.now(LOCAL_TZ).date()
+    return sum(1 for i in list_instances(conn, habit_id) if _to_local(i.occurred_at).date() == today)
 
 def create_habit(
         conn: sqlite3.Connection, 
@@ -43,21 +66,15 @@ def create_habit(
         metrics: list[dict]
         ) -> Habit:
     ''' Make a habit from 'prompt_habit_creation' '''
-    # todo: check if habits overlap
     tree = load_habit_tree(conn)
-    if error := habit_name_error(tree, parent_id, name):
-        raise ValueError(
-            f"{error}"
-            f" -> whilst creating habit {name}")
-    if error := metric_name_precheck(metrics):
-        raise ValueError(
-            f"{error}"
-            f" -> whilst creating habit {name}")
-    for metric in metrics:
-        if error := metric_unit_error(metric["unit"]):
-            raise ValueError(
-                f"{error}",
-                f" -> whilst creating habit {name}")
+    name = limits.clean(name)
+    if parent_id is not None and parent_id not in tree.by_id:
+        raise ValueError(f"parent habit {parent_id} doesn't exist")
+    limits.check(habit_name_error(tree, parent_id, name))
+    limits.check(limits.depth_error(_depth(tree, parent_id) + 1))
+    limits.check(limits.metric_count_error(0, adding=len(metrics)))
+    metrics = [_check_metric_dict(m) for m in metrics]
+    limits.check(limits.duplicate_names_error([m["name"] for m in metrics]))
     with conn:
         # check whether the habits don't overlap
         habit = add_habit(conn, name, parent_id)
@@ -86,19 +103,24 @@ def log_habit(
     '''
     if len(metrics) != len(user_metrics):
         raise ValueError(f"mismatch in metrics while logging habit {habit.name}")
+    note = limits.clean(note) or None
+    limits.check(limits.note_error(note))
+    limits.check(limits.logs_today_error(_logs_today(conn, habit.habit_id)))
+
     log_metrics = {}
     for metric, user_metric in zip(metrics, user_metrics):
+        if isinstance(user_metric, str):
+            user_metric = limits.clean(user_metric) or None   # empty text counts as "not filled in"
         if user_metric is None:
             continue
-        # hardcoded or what?
-        if metric.type in ("number") and isinstance(user_metric, (float,int)):
-            log_metrics[metric.metric_id] = (float(user_metric),"value_num")
-        elif metric.type in ("bool") and isinstance(user_metric, bool):
-            log_metrics[metric.metric_id] = (int(user_metric),"value_num")
-        elif metric.type in ("text") and isinstance(user_metric, str):
-            log_metrics[metric.metric_id] = (user_metric, "value_text")
+        if error := limits.metric_value_error(metric.type, user_metric):
+            raise ValueError(f"{metric.name}: {error}")
+        if metric.type == "number":
+            log_metrics[metric.metric_id] = (float(user_metric), "value_num")
+        elif metric.type == "bool":
+            log_metrics[metric.metric_id] = (int(user_metric), "value_num")
         else:
-            raise ValueError(f"mismatch in metric {metric.name} type and user input {user_metric}")
+            log_metrics[metric.metric_id] = (user_metric, "value_text")
 
     occurred_at = datetime.now(timezone.utc) # time of logging and whatnot...
     with conn:
@@ -127,16 +149,11 @@ def add_single_metric(
         existing: list[Metric]
         ) -> Metric:
     ''' test metric before adding '''  
-    names = [metric_.name for metric_ in existing] + [name]
-    if error := metric_name_precheck(names):
-        raise ValueError(
-            f"{error}"
-            f" -> whilst creating habit {name}")
-    if error := metric_unit_error(unit):
-        raise ValueError(
-            f"{error}",
-            f" -> whilst adding single metric {name}"
-        )
+    checked = _check_metric_dict({"name": name, "type": mtype, "unit": unit})
+    name, unit = checked["name"], checked["unit"]
+    existing = list_metrics(conn, habit.habit_id)   # the database, not the caller's possibly stale list
+    limits.check(limits.metric_count_error(len(existing)))
+    limits.check(metric_name_precheck([metric_.name for metric_ in existing] + [name]))
     with conn:
         metric = add_metric(
             conn,
@@ -164,6 +181,8 @@ def change_habit_parent(
     ancestry = tree.get_ancestry(new_parent_id)
     if any(ancestor.habit_id == habit.habit_id for ancestor in ancestry):
         raise ValueError(f"new parent {new_parent_id} is a child of habit {habit.habit_id}")
+    # the deepest habit underneath moves too
+    limits.check(limits.depth_error(_depth(tree, new_parent_id) + _height(tree, habit.habit_id)))
     with conn:
         modify_habit_parent(conn, habit.habit_id, new_parent_id)
     return None
@@ -288,11 +307,8 @@ def modify_habit_name(
         change the name of a habit to a new name...
     '''
     tree = load_habit_tree(conn)
-    if error := habit_name_error(tree, habit.parent_id, new_name):
-        raise ValueError(
-            f"{error}"
-            f" -> whilst changing habit {habit.name} to {new_name}")
-    
+    new_name = limits.clean(new_name)
+    limits.check(habit_name_error(tree, habit.parent_id, new_name, exclude_id=habit.habit_id))
     with conn:
         change_habit_name(conn, habit.habit_id, new_name)
     return None
@@ -305,13 +321,10 @@ def modify_metric_name(
     '''
         change the name of a metric to a new name...
     '''
+    new_name = limits.clean(new_name)
     metrics = list_metrics(conn, metric.habit_id)
     names = [m.name for m in metrics if m.metric_id != metric.metric_id] + [new_name]
-    if error := metric_name_precheck(names):
-        raise ValueError(
-            f"{error}"
-            f" -> whilst changing metric {metric.name} to {new_name}")
-    
+    limits.check(metric_name_precheck(names))
     with conn:
         change_metric_name(conn, metric.metric_id, new_name)
     return None

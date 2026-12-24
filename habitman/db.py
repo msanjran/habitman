@@ -22,11 +22,11 @@ SCHEMA_PATH = PROJECT_ROOT / 'habitman' / 'migrations' / '001_initial.sql'
 
 # apply migrations...
 
-def connect(path: Path = DB_PATH) -> sqlite3.Connection:
+def connect(path: Path = DB_PATH, check_same_thread: bool = True) -> sqlite3.Connection:
     """Open the database with foreign keys enforced (must be set per connection)."""
     path.parent.mkdir(parents=True, exist_ok=True) # create place to store it
 
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=check_same_thread)
     
     # rows can be read by column name (let's Habit(**row) work)
     conn.row_factory = sqlite3.Row 

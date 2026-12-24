@@ -3,18 +3,20 @@ name = "habitman"
 version = "1.0.0-beta.4"
 description = "A local, terminal-based habit tracker"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "questionary",
     "rich",
     "matplotlib",
     "mplhep",
-    "tzlocal",
+    "tzlocal"
 ]
 license = "MIT"
 
 [project.optional-dependencies]
 ai = ["ollama"]
+gui = ["flet[all]", "flet-charts"]
+dev = ["pytest"]
 
 [project.scripts]
 habitman = "habitman.__main__:main"
@@ -22,3 +24,10 @@ habitman = "habitman.__main__:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.flet]
+product = "habitman"
+org = "io.github.msanjran"
+bundle_id = "io.github.msanjran.habitman"
+company = "msanjran"
+copyright = "Copyright (c) 2026 msanjran"

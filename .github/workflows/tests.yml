@@ -1,0 +1,50 @@
+# CI: runs the tests on every push and pull request (and when release.yml asks).
+# Lives at .github/workflows/tests.yml; results show on GitHub's "Actions" tab and as a tick/cross on each commit.
+name: tests
+
+on:
+  push:
+    branches: [main]   # every branch, but not tags: a tag runs release.yml, which calls this itself
+  pull_request:
+  workflow_dispatch:   # adds a "Run workflow" button on the Actions tab
+  workflow_call:       # lets release.yml run these tests before building
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.13"]
+      # fail-fast: false   # if one combination fails, still finish the others
+      # matrix:
+      #   os: [ubuntu-latest, macos-latest]
+      #   python-version: ["3.11", "3.12", "3.13"]   # pyproject says >=3.11, so prove it
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install habitman with the assistant and test tools
+        # [ai] so tests/test_agents.py runs instead of being skipped (it needs the ollama
+        # package, not a running Ollama). [gui] isn't needed: no test imports Flet.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[ai,dev]"
+
+      - name: Check every file compiles on this Python
+        # catches things like backslashes inside f-string braces, which break 3.11 only
+        run: python -m compileall -q habitman scripts
+
+      - name: Run tests
+        run: pytest tests/ -v
+
+      - name: Check the desktop app folder can be put together
+        # cheap stand-in for the real app build, which only runs on tags (release.yml)
+        if: matrix.os == 'ubuntu-latest' # && matrix.python-version == '3.13'
+        run: python scripts/stage_desktop_app.py "$RUNNER_TEMP/desktop-app"

@@ -27,7 +27,8 @@ def get_habit(conn: sqlite3.Connection, habit_id: int) -> Habit | None:
         Get habit row given the habit_id
     '''
     row = conn.execute(
-        f"SELECT {', '.join(HABIT_COLUMNS)} FROM {HABIT_TABLE} WHERE habit_id = {habit_id}"
+        f"SELECT {', '.join(HABIT_COLUMNS)} FROM {HABIT_TABLE} WHERE habit_id = ?",
+        (habit_id,),
     ).fetchone()
     if not row:
         return None
@@ -48,7 +49,8 @@ def list_metrics(conn: sqlite3.Connection, habit_id: int) -> list[Metric]:
         Get metrics associated with particular habit..
     '''
     rows = conn.execute(
-        f"SELECT {', '.join(METRIC_COLUMNS)} FROM {METRIC_TABLE} WHERE habit_id = {habit_id} ORDER BY name"
+        f"SELECT {', '.join(METRIC_COLUMNS)} FROM {METRIC_TABLE} WHERE habit_id = ? ORDER BY name",
+        (habit_id,),
     ).fetchall()
     ret = [ Metric(**row) for row in rows ]
     return ret
@@ -58,7 +60,8 @@ def list_instances(conn: sqlite3.Connection, habit_id: int) -> list[Instance]:
         Get instances associated with particular habit..
     '''
     rows = conn.execute(
-        f"SELECT {', '.join(INSTANCE_COLUMNS)} FROM {INSTANCE_TABLE} WHERE habit_id = {habit_id} ORDER BY occurred_at"
+        f"SELECT {', '.join(INSTANCE_COLUMNS)} FROM {INSTANCE_TABLE} WHERE habit_id = ? ORDER BY occurred_at",
+        (habit_id,),
     ).fetchall()
     ret = [ Instance(**row) for row in rows ]
     return ret
@@ -68,7 +71,8 @@ def list_instance_values(conn: sqlite3.Connection, instance_id: int) -> list[Ins
         Get instance values associated with particular instance..
     '''
     rows = conn.execute(
-        f"SELECT {', '.join(INSTANCE_VALUE_COLUMNS)} FROM {INSTANCE_VALUE_TABLE} WHERE instance_id = {instance_id} ORDER BY metric_id"
+        f"SELECT {', '.join(INSTANCE_VALUE_COLUMNS)} FROM {INSTANCE_VALUE_TABLE} WHERE instance_id = ? ORDER BY metric_id",
+        (instance_id,),
     ).fetchall()
     ret = [ InstanceValue(**row) for row in rows ]
     return ret
@@ -78,7 +82,8 @@ def list_instance_values_by_metric(conn: sqlite3.Connection, metric_id: int) -> 
         Get instance values associated with particular metric..
     '''
     rows = conn.execute(
-        f"SELECT {', '.join(INSTANCE_VALUE_COLUMNS)} FROM {INSTANCE_VALUE_TABLE} WHERE metric_id = {metric_id} ORDER BY instance_id"
+        f"SELECT {', '.join(INSTANCE_VALUE_COLUMNS)} FROM {INSTANCE_VALUE_TABLE} WHERE metric_id = ? ORDER BY instance_id",
+        (metric_id,),
     ).fetchall()
     ret = [ InstanceValue(**row) for row in rows ]
     return ret
@@ -292,11 +297,3 @@ def change_metric_name(
 
 # local = datetime.strptime("2026-11-14 18:00", "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Europe/London"))
 # occurred_at = local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-
-
-    
-
-
-
