@@ -223,3 +223,24 @@ def habit_quick_plot(
         #     plt.close(fig)
         plt.close('all')
     return None
+
+def xy_quick_plot(pairs: list[tuple[float, float]], x_title: str, y_title: str, caption: str) -> str | None:
+    '''
+        Scatter of (x, y) pairs from the x vs y plotter. Returns a message instead if there's nothing to draw.
+    '''
+    if not pairs:
+        return "nothing to plot..."
+    import matplotlib.pyplot as plt  # imported here so the basic install doesn't need it at launch
+
+    xs, ys = zip(*pairs)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.scatter(xs, ys)
+    ax.set_xlabel(x_title)
+    ax.set_ylabel(y_title)
+    ax.set_title(f"{y_title} vs {x_title}")
+    ax.grid(alpha=0.3)
+    fig.text(0.01, 0.01, caption, fontsize=8, color="grey")
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    plt.show()
+    # plt.close('all')
+    return None

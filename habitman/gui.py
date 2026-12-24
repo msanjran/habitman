@@ -2,8 +2,11 @@
 habitman GUI (draft 2): the cli.py menus, screen for screen, in Flet.
 
 Run from the repo root, with your venv active:
-    flet run habitman/gui.py           desktop window, reloads when you save
-    flet run --web habitman/gui.py     same app in the browser
+    habitman gui                       the app (finds its own assets folder)
+    habitman gui --dev                 same, reloading when you save
+    python -m habitman.gui             without installing the command
+    (Plain `flet run habitman/gui.py` ignores the app's assets folder: flet run uses its own
+     --assets option instead, so icons and fonts go missing. `--dev` handles that for you.)
     python -m habitman.gui             without reload (or for the debugger)
 
 How the CLI maps across
@@ -13,7 +16,7 @@ How the CLI maps across
     CONSOLE.print(plot)   → a flet_charts chart in the window (pip package: flet-charts)
 
 Screens (routes)
-    /                               main menu: habit, log, visualise, assistant, help
+    /                               main menu: habit, log, visualise, assistant, settings
     /habit                          display all, walk through, quick make
     /habit/all                      the whole tree; tap a habit to walk into it
     /habit/walk[/<id>]              walk through: create, select, metrics, visualise, log, modify, remove
@@ -25,7 +28,6 @@ Screens (routes)
     /visualise/oldman[/<id>]        pick a habit, then plot a metric or its log count over time
     /visualise/xy                   any metric / log count against any other (not in the CLI)
     /assistant                      chat with the local model (needs the [ai] extra + Ollama)
-    /help                           setup for assistant
     /settings                       style (terminal / demure) and its colour schemes (not in the CLI)
 
 Needs: db.connect(check_same_thread: bool = True), "flet-charts" in pyproject dependencies,
@@ -39,7 +41,6 @@ import asyncio
 import math
 import json
 import sqlite3
-from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -50,6 +51,18 @@ from typing import Any
 import flet as ft
 import flet_charts as fch
 
+from habitman.analysis import (
+    COMBINES,
+    PAIRINGS,
+    RANGES,
+    Row,
+    first_log_time,
+    plottable_variables,
+    series,
+    variable_label,
+    window_bounds,
+    xy_pairs,
+)
 from habitman.db import connect, make_databases
 from habitman.models import Habit, Instance, Metric
 from habitman.repository import list_instance_values, list_instances, list_metrics
@@ -98,8 +111,8 @@ ASSETS_DIR = Path(__file__).parent / "assets"
 SETTINGS_PATH = Path.home() / ".habitman" / "gui_settings.json"
 
 FONTS = {
-    "JetBrains Mono": "fonts/JetBrainsMono-VariableFont_wght.ttf",
-    "Fraunces": "fonts/Fraunces-VariableFont_SOFT,WONK,opsz,wght.ttf",
+    "JetBrains Mono": "fonts/JetBrainsMono.ttf",
+    "Fraunces": "fonts/Fraunces.ttf",
 }
 
 
@@ -337,49 +350,6 @@ def scatter_chart(
     return chart_box(chart, caption, font, label_color)
 
 
-Row = tuple[int, datetime, float]  # (instance_id, local time, value)
-
-
-def pair_up(x_rows: list[Row], y_rows: list[Row], how: str, combine: str,
-            x_is_count: bool, y_is_count: bool) -> list[tuple[float, float]]:
-    """Match x values with y values.
-    'same log': both values were recorded in one log (two metrics of one habit).
-    'same day' / 'same week': values grouped per period; several in one period are combined
-    (mean or sum), and log counts are counted. A period where a counted habit wasn't logged is a 0."""
-    if how == "same log":
-        y_by_log = {i: v for i, _, v in y_rows}
-        return [(v, y_by_log[i]) for i, _, v in x_rows if i in y_by_log]
-
-    def period(t: datetime) -> Any:
-        return t.date() if how == "same day" else tuple(t.isocalendar())[:2]
-
-    def grouped(rows: list[Row], is_count: bool) -> dict[Any, float]:
-        groups: dict[Any, list[float]] = defaultdict(list)
-        for _, t, v in rows:
-            groups[period(t)].append(v)
-        if is_count:
-            return {k: float(len(v)) for k, v in groups.items()}
-        return {k: sum(v) if combine == "sum" else sum(v) / len(v) for k, v in groups.items()}
-
-    gx, gy = grouped(x_rows, x_is_count), grouped(y_rows, y_is_count)
-    keys = set(gx) & set(gy)
-    if x_is_count:
-        keys |= set(gy)
-    if y_is_count:
-        keys |= set(gx)
-    return [(gx.get(k, 0.0), gy.get(k, 0.0)) for k in sorted(keys)]
-
-
-RANGES: dict[str, timedelta | None] = {
-    "all": None,
-    "year": timedelta(days=365),
-    "3 months": timedelta(days=91),
-    "month": timedelta(days=30),
-    "week": timedelta(days=7),
-    "day": timedelta(days=1),
-}
-
-
 class TimeWindow:
     """The time range a chart shows, with its buttons.
     'all' = first log → now. Other ranges end now, and ‹ › step back and forward by one range."""
@@ -393,12 +363,7 @@ class TimeWindow:
         self.rebuild()
 
     def bounds(self) -> tuple[datetime, datetime]:
-        now = datetime.now(self.first.tzinfo if self.first else None)
-        length = RANGES[self.range]
-        if length is None:
-            return (self.first or now - timedelta(days=1)), now
-        end = now - length * self.steps_back
-        return end - length, end
+        return window_bounds(self.range, self.first, self.steps_back)
 
     def change(self, new_range: str | None = None, step: int = 0) -> None:
         if new_range is not None:
@@ -550,8 +515,6 @@ class HabitmanApp:
         elif head == "assistant":
             views.append(self.assistant_view())
 
-        elif head == "help":
-            views.append(self.help_view())
 
         elif head == "settings":
             views.append(self.settings_view())
@@ -572,11 +535,10 @@ class HabitmanApp:
 
     # ------------------------------------------------------------------ small helpers
 
-    def toast(self, message: str, action: str | None = None, on_action: Callable[[], None] | None = None) -> None:
-        if action and on_action:
-            self.page.show_dialog(ft.SnackBar(ft.Text(message), action=action, on_action=lambda e: on_action()))
-        else:
-            self.page.show_dialog(ft.SnackBar(ft.Text(message)))
+    def toast(self, message: str) -> None:
+        """A short message at the bottom that disappears by itself.
+        (No buttons on purpose: a snack bar with a button stays until you click it.)"""
+        self.page.show_dialog(ft.SnackBar(ft.Text(message)))
 
     def close_dialog(self, e: Any = None) -> None:
         self.page.pop_dialog()
@@ -700,10 +662,9 @@ class HabitmanApp:
                 self.menu_tile(ft.Icons.ACCOUNT_TREE_OUTLINED, "habit", lambda e: self.go("/habit"),
                                "display all, walk through, quick make"),
                 self.menu_tile(ft.Icons.EDIT_NOTE, "log", lambda e: self.go("/log"), "log habit, list logs"),
-                self.menu_tile(ft.Icons.SHOW_CHART, "visualise", lambda e: self.go("/visualise"), "old man plotter"),
+                self.menu_tile(ft.Icons.SHOW_CHART, "visualise", lambda e: self.go("/visualise"), "old man plotter, xy plotter"),
                 self.menu_tile(ft.Icons.SMART_TOY_OUTLINED, "assistant", lambda e: self.go("/assistant"),
                                "ask in plain language (local model)"),
-                self.menu_tile(ft.Icons.HELP_OUTLINE, "help", lambda e: self.go("/help")),
                 self.menu_tile(ft.Icons.TUNE, "settings", lambda e: self.go("/settings"), "style and colours"),
             ],
             title="habitman",
@@ -884,22 +845,10 @@ class HabitmanApp:
         )
 
     def series(self, habit_id: int, metric: Metric | None) -> list[Row]:
-        """(instance_id, local time, value) for each log, oldest first.
-        metric=None means 'n. habit logs': every log counts as 1."""
-        rows: list[Row] = []
-        for inst in list_instances(self.conn, habit_id):
-            when = _to_local(inst.occurred_at)
-            if metric is None:
-                rows.append((inst.instance_id, when, 1.0))
-                continue
-            for iv in list_instance_values(self.conn, inst.instance_id):
-                if iv.metric_id == metric.metric_id and iv.value is not None:
-                    rows.append((inst.instance_id, when, float(iv.value)))
-        return sorted(rows, key=lambda r: r[1])
+        return series(self.conn, habit_id, metric)
 
     def first_log_time(self, habit_ids: list[int]) -> datetime | None:
-        times = [_to_local(i.occurred_at) for h in habit_ids for i in list_instances(self.conn, h)]
-        return min(times) if times else None
+        return first_log_time(self.conn, habit_ids)
 
     def chart_style(self) -> dict[str, str]:
         return {"font": self.style.body_font, "label_color": self.scheme.muted}
@@ -994,23 +943,13 @@ class HabitmanApp:
         """New (not in the CLI): plot any number against any other.
         Each axis is a number/bool metric or a habit's log count, from any habit."""
         variables: dict[str, tuple[Habit, Metric | None]] = {}
-        for habit in sorted(self.tree.by_id.values(), key=lambda h: self.path_of(h.habit_id)):
-            variables[f"{habit.habit_id}:logs"] = (habit, None)
-            for m in list_metrics(self.conn, habit.habit_id):
-                if m.type in ("number", "bool"):
-                    variables[f"{habit.habit_id}:{m.metric_id}"] = (habit, m)
-
-        def name(key: str) -> str:
-            habit, m = variables[key]
-            return f"{self.path_of(habit.habit_id)}: {m.name if m else 'n. logs'}"
+        labels: dict[str, str] = {}
+        for label, habit, metric in plottable_variables(self.conn, self.tree):
+            key = f"{habit.habit_id}:{metric.metric_id if metric else 'logs'}"
+            variables[key], labels[key] = (habit, metric), label
 
         def short(key: str, with_habit: bool) -> str:
-            """Axis title: 'distance (km)', or 'running: distance (km)' when x and y are different habits."""
-            habit, m = variables[key]
-            label = m.name if m else "n. logs"
-            if m and m.unit:
-                label += f" ({m.unit})"
-            return f"{habit.name}: {label}" if with_habit else label
+            return variable_label(*variables[key], with_habit=with_habit)
 
         def picker(label: str, options: list[tuple[str, str]], value: str | None = None) -> ft.Dropdown:
             return ft.Dropdown(
@@ -1021,11 +960,11 @@ class HabitmanApp:
                 on_select=lambda e: redraw(),
             )
 
-        var_options = [(k, name(k)) for k in variables]
+        var_options = list(labels.items())
         x = picker("x", var_options)
         y = picker("y", var_options)
-        pairing = picker("pair values from", [(v, v) for v in ("same log", "same day", "same week")], "same day")
-        combine = picker("several in one period", [("mean", "mean"), ("sum", "sum")], "mean")
+        pairing = picker("pair values from", [(v, v) for v in PAIRINGS], "same day")
+        combine = picker("several in one period", [(v, v) for v in COMBINES], "mean")
         chart = ft.Container()
 
         def redraw() -> None:
@@ -1033,14 +972,13 @@ class HabitmanApp:
                 chart.content = ft.Text("pick an x and a y...")
                 return
             (hx, mx), (hy, my) = variables[x.value], variables[y.value]
-            if pairing.value == "same log" and hx.habit_id != hy.habit_id:
-                chart.content = ft.Text("'same log' needs both from the same habit. Try same day or same week.")
-                return
             start, end = window.bounds()
-            x_rows = [r for r in self.series(hx.habit_id, mx) if start <= r[1] <= end]
-            y_rows = [r for r in self.series(hy.habit_id, my) if start <= r[1] <= end]
-            pairs = pair_up(x_rows, y_rows, pairing.value or "same day", combine.value or "mean",
-                            x_is_count=mx is None, y_is_count=my is None)
+            try:
+                pairs = xy_pairs(self.conn, (hx, mx), (hy, my), pairing.value or "same day",
+                                 combine.value or "mean", start, end)
+            except ValueError as err:
+                chart.content = ft.Text(str(err))
+                return
             if not pairs:
                 chart.content = ft.Text("no overlapping values in this time range")
                 return
@@ -1077,31 +1015,12 @@ class HabitmanApp:
             title="x vs y",
         )
 
-    # ================================================================== screens: assistant, help
+    # ================================================================== screens: assistant, settings
 
     def assistant_view(self) -> ft.View:
         if self.assistant is None:
             self.assistant = AssistantChat(self)
         return self.view("/assistant", ["main", "assistant"], self.assistant.controls(), scroll=False)
-
-    def help_view(self) -> ft.View:
-        """cli: help_menu."""
-        try:
-            from habitman.agent import agent_setup_info
-
-            info = agent_setup_info()
-            setup: ft.Control = ft.Text(str(info).strip(), selectable=True)
-        except ImportError as err:
-            setup = ft.Text(f"The assistant isn't installed ({err}).\nInstall it with: pip install -e \".[ai]\"")
-        return self.view(
-            "/help",
-            ["main", "help"],
-            [
-                ft.Text("This app is somewhat self-explanatory, but here are some useful docs:"),
-                self.section("setup for assistant"),
-                setup,
-            ],
-        )
 
     def settings_view(self) -> ft.View:
         """New (not in the CLI): pick a style, then one of its colour schemes. Saved to ~/.habitman/gui_settings.json."""
@@ -1225,13 +1144,11 @@ class HabitmanApp:
                 error.value, error.visible = names_error, True
                 return
 
-            ok, habit = self.attempt(lambda: create_habit(self.conn, habit_name, parent, metrics), error)
+            ok, _ = self.attempt(lambda: create_habit(self.conn, habit_name, parent, metrics), error)
             if ok:
                 self.page.pop_dialog()
                 self.refresh()
-                # cli: "create (sub)-habit" after making one
-                self.toast(f"Created '{habit_name}'", "create (sub)-habit",
-                           lambda: self.open_new_habit_dialog(habit.habit_id))
+                self.toast(f"Created '{habit_name}'")
 
         name.on_submit = create
         self.page.show_dialog(
@@ -1488,6 +1405,17 @@ class HabitmanApp:
 # ====================================================================== assistant
 
 
+AGENT_ICON = "assistant/agent-icon.png"  # in habitman/assets/ (folder name as saved; rename here if you fix the spelling)
+USER_ICON = "assistant/user-icon.png"
+AVATAR = 64  # chat icon size
+
+ASSISTANT_SETUP = """The assistant runs a model on your computer with Ollama; nothing is sent to the cloud.
+1. Install Ollama: https://ollama.com/download
+2. Open the Ollama app (or run `ollama serve` in a terminal and leave it open)
+3. Download the model once: `ollama pull qwen3.5:4b`
+4. Install habitman with the AI extra: pip install -e '.[ai]'"""
+
+
 class StopRequest(Exception):
     """The user cancelled the whole request (same role as agent.StopRequest)."""
 
@@ -1503,7 +1431,12 @@ class AssistantChat:
         self.app = app
         self.history = ft.ListView(expand=True, spacing=8, auto_scroll=True)
         self.input = ft.TextField(hint_text="e.g. I ran 5 km today, log it", expand=True, on_submit=self.send)
-        self.status = ft.Text("", color=ft.Colors.ON_SURFACE_VARIANT)
+        self.status = ft.Row(
+            [ft.Image(src=AGENT_ICON, width=36, height=36),
+             ft.Text("habitman is thinking…", italic=True, size=12, color=ft.Colors.ON_SURFACE_VARIANT)],
+            spacing=6,
+            visible=False,
+        )
         self.problem: str | None = None
         self.busy = False
 
@@ -1518,29 +1451,98 @@ class AssistantChat:
         self.max_steps = agent.MAX_STEPS
         self.tools: dict[str, Callable[..., Any]] = agent.AgentTools(app.conn).all()
         self.messages: list[Any] = [{"role": "system", "content": agent.system_prompt_()}]
+        self.history.controls.append(self.intro())
         self.bubble("habitman", "Hello, I am Habitman himself. What do you need?", update=False)
 
     def controls(self) -> list[ft.Control]:
         if self.problem:
-            return [ft.Text(self.problem, color=ft.Colors.ERROR),
-                    ft.TextButton("help", on_click=lambda e: self.app.go("/help"))]
+            return [ft.Text(self.problem, color=ft.Colors.ERROR), ft.Text(ASSISTANT_SETUP, selectable=True)]
         return [self.history, self.status, ft.Row([self.input, ft.IconButton(ft.Icons.SEND, on_click=self.send)])]
 
     # ------------------------------------------------------------------ chat
 
-    def bubble(self, who: str, text: str, update: bool = True) -> None:
-        dim = who in ("thinking", "tool", "note")
-        mine = who == "you"
-        self.history.controls.append(
-            ft.Container(
-                ft.Text(text, italic=dim, color=ft.Colors.ON_SURFACE_VARIANT if dim else None, selectable=True),
-                padding=ft.Padding.all(10),
-                border_radius=ft.BorderRadius.all(self.app.style.radius),
-                bgcolor=self.app.scheme.surface if not dim else None,
-                border=ft.Border.all(1, self.app.scheme.accent) if mine else None,
-                margin=ft.Margin.only(left=60) if mine else ft.Margin.only(right=60),
-            )
+    def intro(self) -> ft.Control:
+        """Top of an empty chat: the duck, big."""
+        s = self.app.scheme
+        return ft.Container(
+            ft.Column(
+                [
+                    ft.Image(src=AGENT_ICON, width=180, height=180),
+                    self.app.heading("habitman himself", 22),
+                    ft.Text("log things, rename things, look things up.\nI'll always ask before changing anything.",
+                            size=12, color=s.muted, text_align=ft.TextAlign.CENTER),
+                ],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=4,
+                tight=True,
+            ),
+            padding=ft.Padding(top=8, bottom=16, left=0, right=0),
+            alignment=ft.Alignment.CENTER,
         )
+
+    def bubble(self, who: str, text: str, update: bool = True) -> None:
+        """Speech bubbles with a pointy corner towards whoever's talking, and a hard 'sticker' shadow.
+        you: accent colour, right. habitman: card colour + the duck, left. tool calls: small pills."""
+        s = self.app.scheme
+        r = 18 if self.app.style.radius > 0 else 0  # terminal stays blocky
+        pop = ft.BoxShadow(blur_radius=0, offset=ft.Offset(3, 3), color=s.ink)
+
+        if who == "you":
+            row = ft.Row(
+                [
+                    ft.Container(
+                        ft.Text(text, color=s.bg, selectable=True),
+                        bgcolor=s.accent,
+                        padding=ft.Padding(left=14, right=14, top=10, bottom=10),
+                        border=ft.Border.all(2, s.ink),
+                        border_radius=ft.BorderRadius.only(top_left=r, top_right=0, bottom_left=r, bottom_right=r),
+                        shadow=pop,
+                        margin=ft.Margin.only(left=80),
+                        expand=True,  # lets long messages wrap instead of running off the edge
+                    ),
+                    ft.Image(src=USER_ICON, width=AVATAR, height=AVATAR),
+                ],
+                alignment=ft.MainAxisAlignment.END,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+                spacing=8,
+            )
+        elif who == "habitman":
+            row = ft.Row(
+                [
+                    ft.Image(src=AGENT_ICON, width=AVATAR, height=AVATAR),
+                    ft.Container(
+                        ft.Column(
+                            [ft.Text("habitman", size=11, color=s.accent2, weight=ft.FontWeight.BOLD),
+                             ft.Text(text, color=s.ink, selectable=True)],
+                            spacing=2,
+                            tight=True,
+                        ),
+                        bgcolor=s.surface,
+                        padding=ft.Padding(left=14, right=14, top=10, bottom=10),
+                        border=ft.Border.all(2, s.ink),
+                        border_radius=ft.BorderRadius.only(top_left=0, top_right=r, bottom_left=r, bottom_right=r),
+                        shadow=pop,
+                        expand=True,
+                        margin=ft.Margin.only(right=80),
+                    ),
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.START,
+                spacing=8,
+            )
+        else:  # tool results, notes: small pills, out of the way
+            row = ft.Row(
+                [
+                    ft.Container(
+                        ft.Text(text, size=11, color=s.muted, selectable=True),
+                        padding=ft.Padding(left=10, right=10, top=4, bottom=4),
+                        border=ft.Border.all(1, s.muted),
+                        border_radius=ft.BorderRadius.all(r),
+                        margin=ft.Margin.only(left=AVATAR + 8, right=80),
+                    )
+                ],
+                wrap=True,
+            )
+        self.history.controls.append(row)
         if update:
             self.app.page.update()
 
@@ -1552,7 +1554,7 @@ class AssistantChat:
         self.bubble("you", text)
         self.messages.append({"role": "user", "content": text})
         self.busy = True
-        self.status.value = "thinking…"
+        self.status.visible = True
         self.app.page.update()
         try:
             await self.run_steps()
@@ -1561,10 +1563,10 @@ class AssistantChat:
             self.bubble("note", "Operation aborted.")
             self.messages.append({"role": "user", "content": "I cancelled that request. Don't continue it."})
         except Exception as err:  # e.g. Ollama not running: show it, don't kill the app
-            self.bubble("note", f"Couldn't reach the model ({err}). Is Ollama running? See main > help.")
+            self.bubble("note", f"Couldn't reach the model ({err}).\n\n{ASSISTANT_SETUP}")
         finally:
             self.busy = False
-            self.status.value = ""
+            self.status.visible = False
             self.app.tree = load_habit_tree(self.app.conn)
             self.app.page.update()
 
@@ -1649,14 +1651,39 @@ class AssistantChat:
 # ====================================================================== entry point
 
 
+def check_assets() -> None:
+    """Say in the terminal which asset files are missing (Flet just shows nothing for them)."""
+    wanted = [AGENT_ICON, USER_ICON, *FONTS.values()]
+    missing = [w for w in wanted if not (ASSETS_DIR / w).is_file()]
+    if missing:
+        print(f"habitman: assets folder is {ASSETS_DIR}")
+        for m in missing:
+            print(f"habitman: missing asset: {ASSETS_DIR / m}")
+
+
 def main(page: ft.Page) -> None:
+    check_assets()
     HabitmanApp(page)
 
 
-def run() -> None:
-    """Entry point for `habitman gui` (call this from __main__.py)."""
+def run(dev: bool = False) -> None:
+    """Entry point for `habitman gui` (call this from __main__.py).
+
+    dev=True (`habitman gui --dev`) reloads on save. That goes through `flet run`, which by design
+    replaces the app's own assets_dir with its --assets option (default: "assets" in the folder you
+    run it from), so we pass the real folder to it here instead of making you type it."""
+    if dev:
+        import shutil
+        import subprocess
+        import sys
+
+        flet_cli = Path(sys.executable).with_name("flet")
+        cli = str(flet_cli) if flet_cli.exists() else (shutil.which("flet") or "flet")
+        raise SystemExit(subprocess.call([cli, "run", "--assets", str(ASSETS_DIR), str(Path(__file__))]))
     ft.run(main, assets_dir=str(ASSETS_DIR))
 
 
 if __name__ == "__main__":
-    run()
+    import sys
+
+    run(dev="--dev" in sys.argv[1:])  # `flet run` starts this file without --dev, so no loop

@@ -25,10 +25,20 @@
         4. metric analysis...
             -> todo: & to think about...
 '''
+import sys
+
 from habitman.db import connect, make_databases
-from habitman.cli import main_menu
+
 
 def main():
+    # `habitman gui` / `habitman gui --dev`: the Flet app manages its own connection
+    if len(sys.argv) > 1 and sys.argv[1] == "gui":
+        from habitman.gui import run
+        run(dev="--dev" in sys.argv[2:])
+        return None
+
+    # imported here, so `habitman gui` doesn't load the terminal UI (questionary, Rich, the assistant)
+    from habitman.cli import main_menu
 
     conn = connect()
     try:
@@ -37,11 +47,10 @@ def main():
     # except KeyboardInterrupt:
     #     print(f'bye..')
     finally:
-        conn.close() 
+        conn.close()
 
     return None
 
+
 if __name__ == "__main__":
     main()
-
-    

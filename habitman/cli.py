@@ -45,7 +45,19 @@ from habitman.services import (
 )
 from habitman.visualise import (
     metric_quick_plot,
-    habit_quick_plot
+    habit_quick_plot,
+    xy_quick_plot
+)
+from habitman.analysis import (
+    PAIRINGS,
+    COMBINES,
+    RANGES,
+    first_log_time,
+    habit_path,
+    plottable_variables,
+    variable_label,
+    window_bounds,
+    xy_pairs
 )
 from habitman.agent import (
     agent_menu,
@@ -155,16 +167,86 @@ def old_man_menu(conn: sqlite3.Connection, habit_id: int | None = None) -> None:
             else:
                 break
     return None
-        
-        
 
 
+def xy_menu(conn: sqlite3.Connection) -> None:
+    '''
+        Plot anything against anything: each axis is a number/bool metric or a
+        habit's log count, from any habit. Pairing/combining lives in analysis.py.
+    '''
+    while True:
+        screen("main", "visualiser", "x vs y")
+        tree = load_habit_tree(conn)
+        variables = plottable_variables(conn, tree)
+        if not variables:
+            CONSOLE.print("no habits yet...")
+            questionary.press_any_key_to_continue().ask()
+            return None
+
+        choices = [questionary.Choice(title=label, value=(habit, metric)) for label, habit, metric in variables]
+        x = questionary.select("x axis?", choices=choices, instruction=HINT_SELECT).ask()
+        if x is None:
+            break
+        y = questionary.select("y axis?", choices=choices, instruction=HINT_SELECT).ask()
+        if y is None:
+            continue
+
+        how = questionary.select(
+            "pair values from...",
+            choices=list(PAIRINGS),
+            default="same log" if x[0].habit_id == y[0].habit_id else "same day",
+            instruction=HINT_SELECT
+        ).ask()
+        if how is None:
+            continue
+        combine = "mean"
+        if how != "same log" and (x[1] is not None or y[1] is not None):
+            combine = questionary.select(
+                "several values in one period?",
+                choices=list(COMBINES),
+                instruction=HINT_SELECT
+            ).ask()
+            if combine is None:
+                continue
+        time_range = questionary.select(
+            "time range?", choices=list(RANGES), default="all", instruction=HINT_SELECT
+        ).ask()
+        if time_range is None:
+            continue
+
+        start, end = window_bounds(time_range, first_log_time(conn, [x[0].habit_id, y[0].habit_id]))
+        try:
+            pairs = xy_pairs(conn, x, y, how, combine, start, end)
+        except ValueError as e:
+            CONSOLE.print(str(e))
+            questionary.press_any_key_to_continue().ask()
+            continue
+        if not pairs:
+            CONSOLE.print("no overlapping values in this time range...")
+            questionary.press_any_key_to_continue().ask()
+            continue
+
+        same_habit = x[0].habit_id == y[0].habit_id
+        x_title = variable_label(*x, with_habit=not same_habit)
+        y_title = variable_label(*y, with_habit=not same_habit)
+        n = len(pairs)
+        caption = f"{n} point{'' if n == 1 else 's'}  ·  {start:%a %d %b %Y} -> {end:%a %d %b %Y}"
+        if same_habit:
+            caption = f"{habit_path(tree, x[0].habit_id, sep='->')}  ·  " + caption
+        CONSOLE.print(caption)
+        plot = xy_quick_plot(pairs, x_title, y_title, caption)
+        if plot is not None:
+            CONSOLE.print(plot)
+
+        again = questionary.confirm("plot something else?").ask()
+        if not again:
+            break
+    return None
 
 
 def visualise_menu(conn: sqlite3.Connection) -> None:
     '''
         Visualisation menu...
-        todo: actually write this
     '''
     screen("main","visualise")
     while True:
@@ -172,7 +254,8 @@ def visualise_menu(conn: sqlite3.Connection) -> None:
             f"Select...",
             choices=[
                 "go back",
-                "old man plotter"
+                "old man plotter",
+                "x vs y plotter"
             ],
             instruction=HINT_SELECT
         ).ask()
@@ -180,6 +263,8 @@ def visualise_menu(conn: sqlite3.Connection) -> None:
             break
         elif select in ["old man plotter"]:
             old_man_menu(conn, None)
+        elif select in ["x vs y plotter"]:
+            xy_menu(conn)
         else:
             break
     return None
@@ -877,7 +962,7 @@ def main_menu(conn: sqlite3.Connection) -> None:
                 "log",
                 "visualise",
                 "assistant",
-                "help",
+                # "help",
                 "exit"
             ],
             instruction=HINT_SELECT
@@ -892,9 +977,8 @@ def main_menu(conn: sqlite3.Connection) -> None:
             visualise_menu(conn) # todo: implement this...
         elif select in ["assistant"]:
             agent_menu(conn)
-        elif select in ["help"]:
-            help_menu(conn) # todo: implement this...
+        # elif select in ["help"]:
+        #     help_menu(conn) # todo: implement this...
         else:
             break
     return None
-        
