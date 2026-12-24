@@ -11,5 +11,5 @@ dist/
 habitman/migrations/why.txt
 docs/
 data/
-tests/
+# tests/
 .flet/
